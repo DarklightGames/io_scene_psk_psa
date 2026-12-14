@@ -438,10 +438,13 @@ def create_psx_bones(
     bone_filter_mode: str = 'ALL',
     bone_collection_indices: list[PsxBoneCollection] | None = None,
     bone_collection_primary_key: str = 'OBJECT',
+    armature_space_object: Object | None = None,
     should_trim_whitespace: bool = False,
 ) -> PsxBoneCreateResult:
     """
     Creates a list of PSX bones from the given armature objects and options.
+    When the export space is ARMATURE, the root bone is made relative to the object space of `armature_space_object`.
+    If it is None, the armature object that owns the root bone is used.
     If `should_trim_whitespace` is True, leading and trailing whitespace is removed from the PSX bone names. The
     original Blender bone names remain available through `PsxBoneResult.bone_name`.
     Armature objects that have no bones to export (e.g., because of the bone filter) are ignored.
@@ -637,8 +640,7 @@ def create_psx_bones(
             # No action needed, bones are already in world space.
             pass
         case 'ARMATURE':
-            # The bone is in world-space. We need to convert it to armature (object) space.
-            # Get this from matrix_local.
+            # The bone is in world-space. We need to convert it to the object space of the armature space object.
             root_bone, root_bone_armature_object, root_bone_name = (
                 bones[0].psx_bone,
                 bones[0].armature_object,
@@ -649,6 +651,13 @@ def create_psx_bones(
 
             armature_data = typing_cast(Armature, root_bone_armature_object.data)
             matrix_local = armature_data.bones[root_bone_name].matrix_local
+            if armature_space_object is not None and armature_space_object != root_bone_armature_object:
+                # Root bone's armature space -> world space -> the armature space object's space.
+                matrix_local = (
+                    armature_space_object.matrix_world.inverted()
+                    @ root_bone_armature_object.matrix_world
+                    @ matrix_local
+                )
             location, rotation, _ = matrix_local.decompose()
             root_bone.location = convert_vector_to_vector3(location)
             root_bone.rotation = convert_bpy_quaternion_to_psx_quaternion(rotation)

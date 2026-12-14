@@ -35,6 +35,9 @@ class PsaBuildSequence:
 class PsaBuildOptions:
     def __init__(self):
         self.armature_objects: list[Object] = []
+        # The armature whose object space is used for the ARMATURE export space.
+        # If None, the armature object that owns the root bone is used.
+        self.primary_armature_object: Object | None = None
         self.animation_data: AnimData | None = None
         self.sequences: list[PsaBuildSequence] = []
         self.bone_filter_mode: str = 'ALL'
@@ -103,14 +106,14 @@ def _get_pose_bone_location_and_rotation(
     export_space: str,
     scale: Vector,
     coordinate_system_transform: Matrix,
+    primary_armature_object: Object | None = None,
 ) -> tuple[Vector, Quaternion]:
     if pose_bone.parent is not None:
         pose_bone_matrix = pose_bone.parent.matrix.inverted() @ pose_bone.matrix
     else:
         # Root bone
         # Get the bone's pose matrix and transform it into the export space.
-        # In the case of an 'ARMATURE' export space, this will be the inverse of armature object's world matrix.
-        # Otherwise, it will be the identity matrix.
+        # In the case of an 'ARMATURE' export space, this is relative to the primary armature object's object space.
 
         if export_bone.is_attached_to_armature:
             # Get the world space matrix of both this bone and the bone that we're attached to,
@@ -127,7 +130,15 @@ def _get_pose_bone_location_and_rotation(
         else:
             match export_space:
                 case 'ARMATURE':
-                    pose_bone_matrix = pose_bone.matrix
+                    if primary_armature_object is None or primary_armature_object == armature_object:
+                        pose_bone_matrix = pose_bone.matrix
+                    else:
+                        # Pose bone's armature space -> world space -> the primary armature's space.
+                        pose_bone_matrix = (
+                            primary_armature_object.matrix_world.inverted()
+                            @ armature_object.matrix_world
+                            @ pose_bone.matrix
+                        )
                 case 'WORLD':
                     pose_bone_matrix = armature_object.matrix_world @ pose_bone.matrix
                 case 'ROOT':
@@ -175,7 +186,7 @@ def build_psa(context: Context, options: PsaBuildOptions) -> Psa:
             raise RuntimeError(
                 'All armature objects must share the same data-block when exporting from the active action'
             )
-        armature_objects_for_bones = [options.armature_objects[0]]
+        armature_objects_for_bones = [options.primary_armature_object or options.armature_objects[0]]
 
     psx_bone_create_result = create_psx_bones(
         armature_objects=armature_objects_for_bones,
@@ -186,6 +197,7 @@ def build_psa(context: Context, options: PsaBuildOptions) -> Psa:
         bone_filter_mode=options.bone_filter_mode,
         bone_collection_indices=options.bone_collection_indices,
         bone_collection_primary_key=options.bone_collection_primary_key,
+        armature_space_object=options.primary_armature_object,
         should_trim_whitespace=options.should_trim_name_whitespace,
     )
 
@@ -329,6 +341,7 @@ def build_psa(context: Context, options: PsaBuildOptions) -> Psa:
                                     options.export_space,
                                     export_bone.scale,
                                     coordinate_system_transform=coordinate_system_transform,
+                                    primary_armature_object=options.primary_armature_object,
                                 )
                                 last_frame_bone_poses.append((location, rotation))
 
@@ -352,6 +365,7 @@ def build_psa(context: Context, options: PsaBuildOptions) -> Psa:
                                     export_space=options.export_space,
                                     scale=export_bone.scale,
                                     coordinate_system_transform=coordinate_system_transform,
+                                    primary_armature_object=options.primary_armature_object,
                                 )
                                 next_frame_bone_poses.append((location, rotation))
 
@@ -380,6 +394,7 @@ def build_psa(context: Context, options: PsaBuildOptions) -> Psa:
                             export_space=options.export_space,
                             scale=export_bone.scale,
                             coordinate_system_transform=coordinate_system_transform,
+                            primary_armature_object=options.primary_armature_object,
                         )
                         add_key(location, rotation)
 
