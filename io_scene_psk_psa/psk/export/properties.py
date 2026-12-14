@@ -29,6 +29,18 @@ class PSK_PG_material_name_list_item(PropertyGroup):
     index: IntProperty()
 
 
+def _update_extended_data_property(self, context):
+    # Update the file extension shown in the file browser so that the user can see the change in real-time.
+    # The active operator is reached via the file browser space, since `context.active_operator` is not reliable here.
+    space_data = getattr(context, 'space_data', None)
+    if space_data is None or space_data.type != 'FILE_BROWSER':
+        return
+    operator = space_data.active_operator
+    if operator is None or not hasattr(operator, 'filename_ext'):
+        return
+    operator.filename_ext = '.pskx' if self.should_export_vertex_normals else '.psk'
+
+
 class PskExportMixin(ExportSpaceMixin, TransformMixin, PsxBoneExportMixin, TransformSourceMixin):
     object_eval_state: EnumProperty(items=object_eval_state_items, name='Object Evaluation State', default='EVALUATED')
     material_order_mode: EnumProperty(
@@ -40,7 +52,10 @@ class PskExportMixin(ExportSpaceMixin, TransformMixin, PsxBoneExportMixin, Trans
     material_name_list: CollectionProperty(type=PSK_PG_material_name_list_item)
     material_name_list_index: IntProperty(default=0)
     should_export_vertex_normals: BoolProperty(
-        name='Export Vertex Normals', default=False, description='Export VTXNORMS section.'
+        name='Export Vertex Normals',
+        default=False,
+        description='Export the VTXNORMS section. The file will be exported as a PSKX file',
+        update=_update_extended_data_property,
     )
 
 
