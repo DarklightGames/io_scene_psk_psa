@@ -36,6 +36,7 @@ class PskBuildOptions:
         self.export_space = 'WORLD'
         self.forward_axis = 'X'
         self.up_axis = 'Z'
+        self.should_export_vertex_normals = False
 
 
 class PskBuildResult:
@@ -102,6 +103,39 @@ def _transform_vertices_numpy(co_flat: np.ndarray, matrix_np: np.ndarray) -> np.
     coords_h = np.column_stack([co_flat.reshape(V, 3), ones])  # (V, 4)
     transformed = coords_h @ matrix_np.T  # (V, 4)
     return transformed[:, :3]  # (V, 3)
+
+
+def _build_vertex_normals_numpy(mesh_data: Mesh, point_transform_matrix: Matrix) -> np.ndarray:
+    """
+    Calculate one normal per vertex by averaging the normals of the face corners that share the vertex.
+    This respects custom split normals, sharp edges and the shading of the faces. The normals are then transformed
+    into the export space (using the inverse transpose of the transform, so non-uniform scaling is handled correctly).
+    Returns a (V, 3) float32 array of unit-length normals.
+    """
+    vertex_count = len(mesh_data.vertices)
+    loop_count = len(mesh_data.loops)
+
+    loop_vertex_indices = np.empty(loop_count, dtype=np.int32)
+    mesh_data.loops.foreach_get('vertex_index', loop_vertex_indices)
+
+    loop_normals = np.empty(loop_count * 3, dtype=np.float32)
+    mesh_data.corner_normals.foreach_get('vector', loop_normals)
+
+    summed_normals = np.zeros((vertex_count, 3), dtype=np.float64)
+    np.add.at(summed_normals, loop_vertex_indices, loop_normals.reshape(loop_count, 3))
+
+    # Transform the normals as directions.
+    normal_matrix = np.array(point_transform_matrix.to_3x3().inverted_safe().transposed(), dtype=np.float64)
+    transformed_normals = summed_normals @ normal_matrix.T
+
+    # Normalize. Vertices that are not used by any face (or whose normals cancel out) fall back to the up axis.
+    lengths = np.linalg.norm(transformed_normals, axis=1)
+    is_degenerate = lengths < 1e-8
+    lengths[is_degenerate] = 1.0
+    transformed_normals /= lengths[:, np.newaxis]
+    transformed_normals[is_degenerate] = (0.0, 0.0, 1.0)
+
+    return transformed_normals.astype(np.float32)
 
 
 def _build_wedges_numpy(
@@ -517,6 +551,14 @@ def build_psk(context: Context, input_objects: PskInputObjects, options: PskBuil
             point.y = float(transformed[i, 1])
             point.z = float(transformed[i, 2])
             psk.points.append(point)
+
+        # Vertex normals
+        if options.should_export_vertex_normals:
+            vertex_normals = _build_vertex_normals_numpy(mesh_data, point_transform_matrix)
+            for vertex_normal in vertex_normals:
+                psk.vertex_normals.append(
+                    Vector3(float(vertex_normal[0]), float(vertex_normal[1]), float(vertex_normal[2]))
+                )
 
         # Wedges
         mesh_data.calc_loop_triangles()

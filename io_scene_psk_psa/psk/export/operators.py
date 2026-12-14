@@ -270,8 +270,20 @@ def get_psk_build_options_from_property_group(scene: Scene, pg: PskExportMixin) 
     options.scale = transform_source.scale
     options.forward_axis = transform_source.forward_axis
     options.up_axis = transform_source.up_axis
+    options.should_export_vertex_normals = pg.should_export_vertex_normals
 
     return options
+
+
+def get_psk_export_filepath(filepath: str, options: PskBuildOptions) -> str:
+    """Returns the file path with the extension matching the format (`.pskx` if any extended data is exported)."""
+    extension = '.pskx' if options.should_export_vertex_normals else '.psk'
+    path = Path(filepath)
+    if path.suffix.lower() in ('.psk', '.pskx') and path.suffix != extension:
+        path = path.with_suffix(extension)
+    elif path.suffix.lower() not in ('.psk', '.pskx'):
+        path = path.with_name(path.name + extension)
+    return str(path)
 
 
 class PSK_OT_export_collection(Operator, ExportHelper, PskExportMixin):
@@ -279,7 +291,7 @@ class PSK_OT_export_collection(Operator, ExportHelper, PskExportMixin):
     bl_label = 'Export'
     bl_options = {'INTERNAL'}
     filename_ext = '.psk'
-    filter_glob: StringProperty(default='*.psk', options={'HIDDEN'})
+    filter_glob: StringProperty(default='*.psk;*.pskx', options={'HIDDEN'})
     filepath: StringProperty(
         name='File Path',
         description='File path used for exporting the PSK file',
@@ -302,13 +314,13 @@ class PSK_OT_export_collection(Operator, ExportHelper, PskExportMixin):
             return {'CANCELLED'}
 
         options = get_psk_build_options_from_property_group(context.scene, self)
-        filepath = str(Path(self.filepath).resolve())
+        filepath = get_psk_export_filepath(str(Path(self.filepath).resolve()), options)
 
         try:
             result = build_psk(context, input_objects, options)
             for warning in result.warnings:
                 self.report({'WARNING'}, warning)
-            write_psk_to_path(result.psk, filepath)
+            write_psk_to_path(result.psk, filepath, options.should_export_vertex_normals)
             if len(result.warnings) > 0:
                 self.report({'WARNING'}, f'PSK export successful with {len(result.warnings)} warnings')
             else:
@@ -418,14 +430,23 @@ class PSK_OT_export_collection(Operator, ExportHelper, PskExportMixin):
             flow.prop(transform_source, 'forward_axis')
             flow.prop(transform_source, 'up_axis')
 
+        # Extended Format
+        extended_format_header, extended_format_panel = layout.panel('Extended Format', default_closed=False)
+        extended_format_header.label(text='Extended Format')
+        if extended_format_panel:
+            flow = extended_format_panel.grid_flow(row_major=True)
+            flow.use_property_split = True
+            flow.use_property_decorate = False
+            flow.prop(self, 'should_export_vertex_normals', text='Vertex Normals')
+
 
 class PSK_OT_export(Operator, ExportHelper):
     bl_idname = 'psk.export'
     bl_label = 'Export'
     bl_options = {'INTERNAL', 'UNDO'}
-    bl_description = 'Export selected meshes to PSK'
+    bl_description = 'Export selected meshes to PSK/PSKX'
     filename_ext = '.psk'
-    filter_glob: StringProperty(default='*.psk', options={'HIDDEN'})
+    filter_glob: StringProperty(default='*.psk;*.pskx', options={'HIDDEN'})
     filepath: StringProperty(
         name='File Path', description='File path used for exporting the PSK file', maxlen=1024, default=''
     )
@@ -553,17 +574,19 @@ class PSK_OT_export(Operator, ExportHelper):
         input_objects = get_psk_input_objects_for_context(context)
         options = get_psk_build_options_from_property_group(context.scene, pg)
 
+        filepath = get_psk_export_filepath(self.filepath, options)
+
         try:
             result = build_psk(context, input_objects, options)
             for warning in result.warnings:
                 self.report({'WARNING'}, warning)
-            write_psk_to_path(result.psk, self.filepath)
+            write_psk_to_path(result.psk, filepath, options.should_export_vertex_normals)
             if len(result.warnings) > 0:
                 self.report({'WARNING'}, f'PSK export successful with {len(result.warnings)} warnings')
             else:
                 self.report({'INFO'}, 'PSK export successful')
         except OSError as e:
-            self.report({'ERROR'}, f'Failed to write PSK file ({self.filepath}): {e}')
+            self.report({'ERROR'}, f'Failed to write PSK file ({filepath}): {e}')
             return {'CANCELLED'}
         except RuntimeError as e:
             self.report({'ERROR_INVALID_CONTEXT'}, str(e))

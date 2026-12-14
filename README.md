@@ -15,7 +15,7 @@ For Blender 4.1 and lower, see [Legacy Compatibility](#legacy-compatibility).
 # Features
 * [Bone collections](https://docs.blender.org/manual/en/latest/animation/armatures/bones/bone_collections.html#bone-collections) can be excluded from PSK/PSA export (useful for excluding non-contributing bones such as IK controllers).
 * [Collection Exporters](https://docs.blender.org/manual/en/latest/scene_layout/collections/collections.html#exporters) for reliable, repeatable export workflow.
-* Non-standard model data (.pskx) is supported for import only (vertex normals, extra UV channels, vertex colors, shape keys).
+* Non-standard model data (.pskx) is supported for import (vertex normals, extra UV channels, vertex colors, shape keys) and, for export, vertex normals only. Note that the vast majority of Unreal Engine versions cannot import PSKX files.
 * Manual re-ordering and renaming of materials on export.
 * Non-standard animation data is supported for import only (scale keys).
 * Fine-grained PSA sequence importing for efficient workflow when working with large PSA files.
@@ -42,8 +42,11 @@ It is highly recommended to use the provided [Collection Exporters](https://docs
 
 ### Exporting a PSK
 1. Select the mesh objects you wish to export.
-2. Navigate to `File` > `Export` > `Unreal PSK (.psk)`.
+2. Navigate to `File` > `Export` > `Unreal PSK (.psk/.pskx)`.
 3. Enter the file name and click `Export`.
+
+> [!NOTE]
+> Enabling `Vertex Normals` under `Extended Format` exports a PSKX file. The vast majority of Unreal Engine versions do not accept importing PSKX files, so leave it disabled unless your target tool supports it.
 
 ### Exporting a PSA
 1. Select the armature objects you wish to export.
@@ -69,7 +72,7 @@ The method I prefer is to simply change the Blender [scene properties](https://d
 The second option is to simply change the `Scale` value on the PSK import dialog. This will scale the armature by the factor provided. Note that this is more destructive, but may be preferable if you don't intend on exporting PSKs or PSAs to a game engine.
 
 ## How do I control shading for PSK exports?
-The PSK format does not support vertex normals and instead uses [smoothing groups](https://en.wikipedia.org/wiki/Smoothing_group) to control shading. Note that a mesh's Custom Split Normals Data will be ignored when exporting to PSK. Therefore, the best way to control shading is to use sharp edges and the Edge Split modifier.
+The standard PSK format does not support vertex normals and instead uses [smoothing groups](https://en.wikipedia.org/wiki/Smoothing_group) to control shading. A mesh's Custom Split Normals Data is ignored unless you enable `Vertex Normals` under `Extended Format` in the export options, which writes a PSKX file instead (note that the vast majority of Unreal Engine versions cannot import PSKX files, so only enable this if your target tool supports it). The exported vertex normals are the average of the normals of the face corners sharing each vertex, so custom split normals, sharp edges and the Edge Split modifier all affect the result. Without that option, the best way to control shading is to use sharp edges and the Edge Split modifier.
 
 ## Why are the mesh normals not accurate when importing a PSK extracted from [UE Viewer](https://www.gildor.org/en/projects/umodel)?
 If preserving the mesh normals of models is important for your workflow, it is *not recommended* to export PSK files from UE Viewer. This is because UE Viewer makes no attempt to reconstruct the original [smoothing groups](https://en.wikipedia.org/wiki/Smoothing_group). As a result, the normals of imported PSK files will be incorrect when imported into Blender and will need to be manually fixed.
