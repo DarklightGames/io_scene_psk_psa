@@ -18,6 +18,7 @@ from mathutils import Matrix, Vector
 from mathutils import Quaternion as BpyQuaternion
 from psk_psa_py.shared.data import PsxBone, Quaternion, Vector3
 
+from ..shared.bone_orientation import get_psx_bone_matrix_local
 from ..shared.types import BpyCollectionProperty, PSX_PG_bone_collection_list_item
 
 
@@ -288,16 +289,17 @@ def create_psx_bones_from_blender_bones(
             except ValueError:
                 pass
 
+        # The bones are exported in their PSK frame (which differs from the Blender frame if the bone was re-oriented).
+        bone_matrix = get_psx_bone_matrix_local(bone)
+
         if bone.parent is not None:
             # Child bone.
-            rotation = bone.matrix.to_quaternion().conjugated()
-            inverse_parent_rotation = bone.parent.matrix.to_quaternion().inverted()
-            parent_head = inverse_parent_rotation @ bone.parent.head
-            parent_tail = inverse_parent_rotation @ bone.parent.tail
-            location = (parent_tail - parent_head) + bone.head
+            relative_matrix = get_psx_bone_matrix_local(bone.parent).inverted_safe() @ bone_matrix
+            rotation = relative_matrix.to_quaternion().conjugated()
+            location = relative_matrix.to_translation()
         else:
-            location = armature_object_matrix_world @ bone.head
-            bone_rotation = bone.matrix.to_quaternion().conjugated()
+            location = armature_object_matrix_world @ bone_matrix.to_translation()
+            bone_rotation = bone_matrix.to_quaternion().conjugated()
             rotation = bone_rotation @ armature_object_matrix_world.to_3x3().to_quaternion()
             rotation.conjugate()
 
@@ -544,7 +546,9 @@ def create_psx_bones(
                             f"Bone '{parent_bone_name}' could not be found in armature '{armature_object.parent.name}'."
                         )
 
-                    parent_bone_world_matrix = armature_object.parent.matrix_world @ parent_bone.matrix_local.to_4x4()
+                    parent_bone_world_matrix = armature_object.parent.matrix_world @ get_psx_bone_matrix_local(
+                        parent_bone
+                    )
                     parent_bone_world_location, parent_bone_world_rotation, _ = parent_bone_world_matrix.decompose()
 
                     # Convert the root bone location to be relative to the parent bone.

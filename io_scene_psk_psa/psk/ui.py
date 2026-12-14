@@ -1,4 +1,7 @@
+from math import degrees
+
 from bpy.types import Panel
+from mathutils import Quaternion
 
 
 class PSK_PT_material(Panel):
@@ -24,7 +27,36 @@ class PSK_PT_material(Panel):
         col.prop(material.psk, 'mesh_triangle_bit_flags', expand=True, text='Flags')
 
 
-_classes = (PSK_PT_material,)
+class PSK_PT_bone(Panel):
+    bl_label = 'PSK Bone'
+    bl_idname = 'PSK_PT_bone'
+    bl_space_type = 'PROPERTIES'
+    bl_region_type = 'WINDOW'
+    bl_context = 'bone'
+    bl_options = {'DEFAULT_CLOSED'}
+
+    @classmethod
+    def poll(cls, context):
+        return context.bone is not None
+
+    def draw(self, context):
+        layout = self.layout
+        assert layout is not None
+        layout.use_property_split = True
+        layout.use_property_decorate = False
+        bone = context.bone
+        layout.prop(bone.psk, 'rotation_offset')
+        # The offset is stored as a quaternion, which isn't very readable, so also show it as Euler angles.
+        euler = Quaternion(tuple(bone.psk.rotation_offset)).normalized().to_euler()
+        col = layout.column()
+        col.enabled = False
+        col.label(text='Euler: ' + ', '.join(f'{degrees(angle):.2f}°' for angle in euler))
+
+
+_classes = (
+    PSK_PT_material,
+    PSK_PT_bone,
+)
 
 from bpy.utils import register_classes_factory
 

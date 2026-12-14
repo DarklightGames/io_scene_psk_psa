@@ -9,6 +9,7 @@ from mathutils import Quaternion, Vector
 from psk_psa_py.psa.reader import PsaReader
 from psk_psa_py.shared.data import PsxBone
 
+from ..shared.bone_orientation import get_psx_bone_matrix_local, get_rotation_offset
 from ..shared.helpers import decode_psx_name, get_psx_names, trim_name
 from ..shared.types import PSX_PG_action_export
 from .config import REMOVE_TRACK_LOCATION, REMOVE_TRACK_ROTATION, PsaConfig
@@ -69,7 +70,18 @@ class ImportBone:
         self.original_location: Vector = Vector()
         self.original_rotation: Quaternion = Quaternion()
         self.post_rotation: Quaternion = Quaternion()
+        # Rotation that takes the armature bone's frame to the PSK frame (identity unless the bones were re-oriented).
+        self.rotation_offset: Quaternion = Quaternion()
         self.fcurves: list[FCurve] = []
+
+
+def _rotate_scale(scale: Vector, rotation: Quaternion) -> Vector:
+    """
+    Maps a scale from one frame to another that is rotated by `rotation`.
+    Scale has no direction, so this is only exact when `rotation` permutes the axes (i.e., multiples of 90 degrees).
+    """
+    matrix = rotation.to_matrix()
+    return Vector(tuple(sum(abs(matrix[row][column]) * scale[column] for column in range(3)) for row in range(3)))
 
 
 def _calculate_fcurve_data(import_bone: ImportBone, key_data: Sequence[float]):
@@ -88,7 +100,19 @@ def _calculate_fcurve_data(import_bone: ImportBone, key_data: Sequence[float]):
     location = key_location - import_bone.original_location
     location.rotate(import_bone.post_rotation.conjugated())
     scale = Vector(key_data[7:10])
+    offset = import_bone.rotation_offset
+    if abs(offset.w) < 1.0:
+        # The values so far are relative to the PSK frame of the bone. Convert them to the bone's frame in Blender.
+        rotation = offset @ rotation @ offset.conjugated()
+        location.rotate(offset)
+        if not (scale.x == scale.y == scale.z):
+            # Scale is axis-dependent, so carry it over to the axes of the bone (exact for 90 degree offsets).
+            scale = _rotate_scale(scale, offset)
     return rotation.w, rotation.x, rotation.y, rotation.z, location.x, location.y, location.z, scale.x, scale.y, scale.z
+
+
+# Translations smaller than this are not considered to be translations.
+CONNECTED_BONE_TRANSLATION_TOLERANCE = 1e-3
 
 
 class PsaImportResult:
@@ -299,17 +323,23 @@ def import_psa(
         # Calculate the original location & rotation of each bone (in world-space maybe?)
         if has_parent:
             import_bone.original_location = (
-                armature_bone.matrix_local.translation - armature_bone.parent.matrix_local.translation
+                get_psx_bone_matrix_local(armature_bone).translation
+                - get_psx_bone_matrix_local(armature_bone.parent).translation
             )
-            import_bone.original_location.rotate(armature_bone.parent.matrix_local.to_quaternion().conjugated())
-            import_bone.original_rotation = armature_bone.matrix_local.to_quaternion()
-            import_bone.original_rotation.rotate(armature_bone.parent.matrix_local.to_quaternion().conjugated())
+            import_bone.original_location.rotate(
+                get_psx_bone_matrix_local(armature_bone.parent).to_quaternion().conjugated()
+            )
+            import_bone.original_rotation = get_psx_bone_matrix_local(armature_bone).to_quaternion()
+            import_bone.original_rotation.rotate(
+                get_psx_bone_matrix_local(armature_bone.parent).to_quaternion().conjugated()
+            )
             import_bone.original_rotation.conjugate()
         else:
-            import_bone.original_location = armature_bone.matrix_local.translation.copy()
-            import_bone.original_rotation = armature_bone.matrix_local.to_quaternion().conjugated()
+            import_bone.original_location = get_psx_bone_matrix_local(armature_bone).translation.copy()
+            import_bone.original_rotation = get_psx_bone_matrix_local(armature_bone).to_quaternion().conjugated()
 
         import_bone.post_rotation = import_bone.original_rotation.conjugated()
+        import_bone.rotation_offset = get_rotation_offset(armature_bone)
 
     # Warn about bones with missing parents.
     if len(bones_with_missing_parents) > 0:
@@ -323,6 +353,7 @@ def import_psa(
 
     # Create and populate the data for new sequences.
     actions = []
+    translated_connected_bone_names: set[str] = set()
     for sequence_index, (sequence_key, sequence, sequence_name) in enumerate(
         zip(options.sequence_names, sequences, sequence_names, strict=True)
     ):
@@ -422,6 +453,16 @@ def import_psa(
                     # Calculate the local-space key data for the bone.
                     sequence_data_matrix[frame_index, bone_index] = _calculate_fcurve_data(import_bone, key_data)
 
+                # Blender ignores the location of connected bones, so any translation that is written for them is lost.
+                bone_track_flags = sequence_bone_track_flags.get(bone_index, 0)
+                if (
+                    import_bone.armature_bone is not None
+                    and import_bone.armature_bone.use_connect
+                    and (bone_track_flags & REMOVE_TRACK_LOCATION) == 0
+                    and np.abs(sequence_data_matrix[:, bone_index, 4:7]).max() > CONNECTED_BONE_TRANSLATION_TOLERANCE
+                ):
+                    translated_connected_bone_names.add(import_bone.armature_bone.name)
+
             # Resample the sequence data to the target FPS.
             # If the target frame count is the same as the source frame count, this will be a no-op.
             resampled_sequence_data_matrix = _resample_sequence_data_matrix(
@@ -474,6 +515,14 @@ def import_psa(
             nla_track.name = action.name
             nla_track.mute = True
             nla_track.strips.new(name=action.name, start=0, action=action)
+
+    if len(translated_connected_bone_names) > 0:
+        result.warnings.append(
+            f'{len(translated_connected_bone_names)} bone(s) are connected to their parents, but the PSA translates '
+            'them. Blender ignores the translation of connected bones, so these animations will not play back '
+            'correctly. Disconnect the bones (or import the PSK without `Connect Bones`) to fix this:\n'
+            + str(sorted(translated_connected_bone_names))
+        )
 
     context.window_manager.progress_end()
 

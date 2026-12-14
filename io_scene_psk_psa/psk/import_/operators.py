@@ -19,6 +19,9 @@ def get_psk_import_options_from_properties(property_group: PskImportMixin):
     options.vertex_color_space = property_group.vertex_color_space
     options.should_import_armature = property_group.should_import_armature
     options.bone_length = property_group.bone_length
+    options.bone_orientation = property_group.bone_orientation
+    options.should_connect_bones = property_group.should_connect_bones
+    options.bone_length_mode = property_group.bone_length_mode
     options.should_import_materials = property_group.should_import_materials
     options.should_import_shape_keys = property_group.should_import_shape_keys
     options.scale = property_group.scale
@@ -65,7 +68,12 @@ def psk_import_draw(layout: UILayout, props: PskImportMixin):
             col = row.column()
             col.use_property_split = True
             col.use_property_decorate = False
-            col.prop(props, 'bone_length')
+            col.prop(props, 'bone_orientation')
+            if props.bone_orientation == 'ALIGN_TO_CHILDREN':
+                col.prop(props, 'bone_length_mode')
+                col.prop(props, 'should_connect_bones')
+            if props.bone_orientation != 'ALIGN_TO_CHILDREN' or props.bone_length_mode == 'FIXED':
+                col.prop(props, 'bone_length')
 
     transform_header, transform_panel = layout.panel('transform_panel_id', default_closed=False)
     transform_header.label(text='Transform')

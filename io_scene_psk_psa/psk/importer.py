@@ -4,6 +4,7 @@ import bmesh
 import bpy
 import numpy as np
 from bpy.types import (
+    Armature,
     ArmatureModifier,
     Context,
     FloatColorAttribute,
@@ -14,6 +15,11 @@ from mathutils import Matrix, Quaternion, Vector
 from psk_psa_py.psk.data import Psk
 from psk_psa_py.shared.data import PsxBone
 
+from ..shared.bone_orientation import (
+    capture_psk_rotations,
+    reorient_edit_bones,
+    store_rotation_offsets,
+)
 from ..shared.helpers import decode_psx_name, get_psx_names, is_bdk_addon_loaded, rgb_to_srgb
 from .properties import poly_flags_to_triangle_type_and_bit_flags
 
@@ -29,6 +35,9 @@ class PskImportOptions:
         self.should_import_armature = True
         self.should_import_shape_keys = True
         self.bone_length = 1.0
+        self.bone_orientation = 'ALIGN_TO_CHILDREN'
+        self.should_connect_bones = False
+        self.bone_length_mode = 'AUTOMATIC'
         self.should_import_materials = True
         self.scale = 1.0
         self.bdk_repository_id: str | None = None
@@ -138,6 +147,18 @@ def import_psk(psk: Psk, context: Context, name: str, options: PskImportOptions)
             edit_bone_matrix = edit_bone_matrix.to_matrix().to_4x4()
             edit_bone_matrix.translation = import_bone.world_matrix.translation
             edit_bone.matrix = edit_bone_matrix
+
+        # Bones that don't point at a child look nothing like a regular rig, so (unless told otherwise) point them at their
+        # children. The original orientation is remembered so that animations remain compatible with the PSK.
+        psk_rotations = capture_psk_rotations(armature_data)
+        if options.bone_orientation == 'ALIGN_TO_CHILDREN':
+            reorient_edit_bones(
+                armature_data,
+                psk_rotations,
+                options.bone_length,
+                options.bone_length_mode,
+                options.should_connect_bones,
+            )
 
     # Mesh
     if options.should_import_mesh:
@@ -318,6 +339,9 @@ def import_psk(psk: Psk, context: Context, name: str, options: PskImportOptions)
         bpy.ops.object.mode_set(mode='OBJECT')
     except:
         pass
+
+    if armature_object is not None and options.bone_orientation == 'ALIGN_TO_CHILDREN':
+        store_rotation_offsets(typing_cast(Armature, armature_object.data), psk_rotations)
 
     result.armature_object = armature_object
     result.mesh_object = mesh_object

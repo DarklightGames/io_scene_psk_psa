@@ -53,6 +53,9 @@ from .psk.import_ import (
     operators as psk_import_operators,
 )
 from .shared import (
+    bone_orientation as shared_bone_orientation,
+)
+from .shared import (
     dfs as shared_dfs,
 )
 from .shared import (
@@ -73,6 +76,7 @@ _needs_reload = 'bpy' in locals()
 if _needs_reload:
     import importlib
 
+    importlib.reload(shared_bone_orientation)
     importlib.reload(shared_helpers)
     importlib.reload(shared_types)
     importlib.reload(shared_dfs)
@@ -147,6 +151,7 @@ def register():
     bpy.types.TOPBAR_MT_file_export.append(psa_export_menu_func)
     bpy.types.TOPBAR_MT_file_import.append(psa_import_menu_func)
     bpy.types.Material.psk = PointerProperty(type=psk_properties.PSX_PG_material, options={'HIDDEN'})
+    bpy.types.Bone.psk = PointerProperty(type=psk_properties.PSX_PG_bone, options={'HIDDEN'})
     bpy.types.Scene.psx_export = PointerProperty(type=shared_types.PSX_PG_scene_export, options={'HIDDEN'})
     bpy.types.Scene.psa_import = PointerProperty(type=psa_import_properties.PSA_PG_import, options={'HIDDEN'})
     bpy.types.Scene.psa_export = PointerProperty(type=psa_export_properties.PSA_PG_export, options={'HIDDEN'})
@@ -156,6 +161,7 @@ def register():
 
 def unregister():
     delattr(bpy.types.Material, 'psk')
+    delattr(bpy.types.Bone, 'psk')
     delattr(bpy.types.Scene, 'psx_export')
     delattr(bpy.types.Scene, 'psa_import')
     delattr(bpy.types.Scene, 'psa_export')

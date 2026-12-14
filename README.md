@@ -13,6 +13,7 @@ For Blender 4.2 and higher, download the latest version from the [Blender Extens
 For Blender 4.1 and lower, see [Legacy Compatibility](#legacy-compatibility).
 
 # Features
+* Bones can be re-oriented to point at their children (like a regular FK rig) without affecting the compatibility of PSK/PSA exports with the original skeleton.
 * [Bone collections](https://docs.blender.org/manual/en/latest/animation/armatures/bones/bone_collections.html#bone-collections) can be excluded from PSK/PSA export (useful for excluding non-contributing bones such as IK controllers).
 * [Collection Exporters](https://docs.blender.org/manual/en/latest/scene_layout/collections/collections.html#exporters) for reliable, repeatable export workflow.
 * Non-standard model data (.pskx) is supported for import (vertex normals, extra UV channels, vertex colors, shape keys) and, for export, vertex normals only. Note that the vast majority of Unreal Engine versions cannot import PSKX files.
@@ -70,6 +71,16 @@ The PSK format, unlike other more modern formats, has no explicit or implicit un
 The method I prefer is to simply change the Blender [scene properties](https://docs.blender.org/manual/en/5.0/scene_layout/scene/properties.html#units) to match the unit system and scale for the game you're using. This is non-destructive and ensures that the unit scaling of any PSK or PSA exports from Blender will match the source file from which it was derived.
 
 The second option is to simply change the `Scale` value on the PSK import dialog. This will scale the armature by the factor provided. Note that this is more destructive, but may be preferable if you don't intend on exporting PSKs or PSAs to a game engine.
+
+## Why do the imported bones point in different directions than the bones in the game's skeleton?
+PSK files store the orientation of each bone, but not its length or where it points. By default, the importer re-orients the bones so that they point at their children, like the bones of a regular FK rig (use the `Bone Orientation` option on the import dialog to keep the original PSK orientation instead).
+
+Each bone points at the child that best continues the chain it belongs to. Helper bones (twist, volume and corrective bones) are ignored, bones where the chain bends (shoulders, hips) point at the real joint, and symmetric children (such as a pair of brows) are averaged. Bones without children continue the direction of their parent. Their length is set by `Leaf Bone Length`: `Automatic` (the default) makes them a tenth of the average bone length, `Match Parent` makes the ones at the end of a chain as long as their parent, and `Fixed` uses `Bone Length`.
+
+`Connect Bones` connects every bone whose head is at the tail of its parent. It is off by default because Blender ignores the translation of connected bones: an animation that moves such a bone relative to its parent (many PSA animations do, for example for stretching bones) will not play back correctly, and the PSA importer warns you when that happens.
+
+The original orientation of each bone is stored as the `Rotation Offset` of the bone (see the `PSK Bone` panel in the `Bone` tab of the properties editor). This offset is used when importing and exporting PSKs and PSAs, so that animations remain compatible with the original skeleton even though the bones look different in Blender. Note that the offset is stored on the bones themselves: if you delete a bone and create a new one, the new bone will have no offset.
+
 
 ## How do I control shading for PSK exports?
 The standard PSK format does not support vertex normals and instead uses [smoothing groups](https://en.wikipedia.org/wiki/Smoothing_group) to control shading. A mesh's Custom Split Normals Data is ignored unless you enable `Vertex Normals` under `Extended Format` in the export options, which writes a PSKX file instead (note that the vast majority of Unreal Engine versions cannot import PSKX files, so only enable this if your target tool supports it). The exported vertex normals are the average of the normals of the face corners sharing each vertex, so custom split normals, sharp edges and the Edge Split modifier all affect the result. Without that option, the best way to control shading is to use sharp edges and the Edge Split modifier.
