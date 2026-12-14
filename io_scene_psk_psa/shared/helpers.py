@@ -48,8 +48,10 @@ def populate_bone_collection_list(
     """
     Updates the bone collection list.
 
-    Selection is preserved between updates unless none of the groups were previously selected.
-    Otherwise, all collections are selected by default.
+    Selection is preserved between updates unless none of the collections were previously selected, in which case all
+    collections are selected by default. Selection is tracked per armature, so selecting a collection in one armature
+    does not select a collection with the same name in another armature. If an armature was not previously in the
+    list, its collections start out unselected.
 
     The primary key is used to determine how to group the armature objects. For example, if the primary key is
     'DATA', then all bone collections with the same armature data-block will be under one entry.
@@ -59,26 +61,39 @@ def populate_bone_collection_list(
     :param primary_key: The primary key to use for the collection (one of 'OBJECT' or 'DATA').
     :return: None
     """
-    has_selected_collections = any([g.is_selected for g in bone_collection_list])
-    unassigned_collection_is_selected, selected_assigned_collection_names = True, []
-
     if primary_key not in ('OBJECT', 'DATA'):
         assert False, f'Invalid primary key: {primary_key}'
 
     if not armature_objects:
         return
 
-    if has_selected_collections:
-        # Preserve group selections before clearing the list.
-        # We handle selections for the unassigned group separately to cover the edge case
-        # where there might be an actual group with 'Unassigned' as its name.
-        unassigned_collection_idx, unassigned_collection_is_selected = next(
-            iter([(i, g.is_selected) for i, g in enumerate(bone_collection_list) if g.index == -1]), (-1, False)
-        )
+    has_selected_collections = any(g.is_selected for g in bone_collection_list)
 
-        selected_assigned_collection_names = [
-            g.name for i, g in enumerate(bone_collection_list) if i != unassigned_collection_idx and g.is_selected
-        ]
+    # Preserve the selection state before clearing the list. Collections are identified by name (the index can change
+    # if collections are added or removed). The unassigned collection is identified by its index (-1) instead, to cover
+    # the edge case where there is an actual collection named 'Unassigned'.
+    # The selection state is recorded per armature object and per armature data-block, so that it carries over when
+    # the primary key changes (e.g., when switching to or from the 'Active Action' sequence source).
+    def get_collection_key(item) -> str | None:
+        return None if item.index == -1 else item.name
+
+    selection_by_object: dict[tuple[str, str | None], bool] = {}
+    selection_by_data: dict[tuple[str, str | None], bool] = {}
+    previous_armature_object_names: set[str] = set()
+    for g in bone_collection_list:
+        selection_by_object[(g.armature_object_name, get_collection_key(g))] = g.is_selected
+        selection_by_data.setdefault((g.armature_data_name, get_collection_key(g)), g.is_selected)
+        previous_armature_object_names.add(g.armature_object_name)
+
+    def get_is_selected(item) -> bool:
+        if not has_selected_collections:
+            return True
+        key = get_collection_key(item)
+        if item.armature_object_name in previous_armature_object_names:
+            return selection_by_object.get((item.armature_object_name, key), False)
+        # This armature object was not in the list before (e.g., the list was previously keyed by data-block), so fall
+        # back to the selection of the armature data-block.
+        return selection_by_data.get((item.armature_data_name, key), False)
 
     bone_collection_list.clear()
 
@@ -106,7 +121,7 @@ def populate_bone_collection_list(
             item.index = -1
             # Count the number of bones without an assigned bone collection
             item.count = unassigned_bone_count
-            item.is_selected = unassigned_collection_is_selected
+            item.is_selected = get_is_selected(item)
 
         for bone_collection_index, bone_collection in enumerate(armature_data.collections_all):
             item = bone_collection_list.add()
@@ -115,9 +130,7 @@ def populate_bone_collection_list(
             item.name = bone_collection.name
             item.index = bone_collection_index
             item.count = len(bone_collection.bones)
-            item.is_selected = (
-                bone_collection.name in selected_assigned_collection_names if has_selected_collections else True
-            )
+            item.is_selected = get_is_selected(item)
 
 
 def get_export_bone_names(
