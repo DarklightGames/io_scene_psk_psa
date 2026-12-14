@@ -70,11 +70,11 @@ def test_bones_round_trip(orientation):
         )
 
 
-def test_psk_orientation_stores_no_offsets():
+def test_psk_orientation_has_no_offsets():
     armature_object = import_armature('ORIGINAL')
     armature_data: Armature = armature_object.data
     for bone in armature_data.bones:
-        assert tuple(bone.psk.rotation_offset) == (1.0, 0.0, 0.0, 0.0)
+        assert get_rotation_offset(bone).angle < 1e-4
 
 
 def test_forward_orientation_points_at_children():
@@ -398,7 +398,7 @@ def test_original_heads_are_stored_on_import(orientation):
 def test_restore_all_bones_returns_them_to_their_psk_frame():
     armature_object = import_armature('ALIGN_TO_CHILDREN')
     before = _snapshot_bones(armature_object)
-    assert bpy.ops.psk.reorient_bones(scope='ALL') == {'FINISHED'}
+    assert bpy.ops.psk.reorient_bones(scope='ALL', length_mode='KEEP') == {'FINISHED'}
     for bone in armature_object.data.bones:
         rest, length, psk_rest = before[bone.name]
         assert get_rotation_offset(bone).angle < 1e-4, f'{bone.name} should have no offset left'
@@ -519,3 +519,43 @@ def test_restore_detects_animation_data():
     armature_object.animation_data_create()
     armature_object.animation_data.action = bpy.data.actions.new('Action')
     assert _has_animation_data(armature_object)
+
+
+def test_original_rotation_is_stored_for_every_bone():
+    armature_object = import_armature('ALIGN_TO_CHILDREN')
+    psk = read_psk_from_file(SHREK_PSK_FILEPATH)
+    assert len(armature_object.data.bones) == len(psk.bones)
+    for bone in armature_object.data.bones:
+        assert Quaternion(tuple(bone.psk.original_rotation)).magnitude > 0.99
+
+
+def test_rotating_a_bone_afterwards_keeps_the_export():
+    # The original rotation is stored (rather than the difference to the bone's rotation), so it stays correct when the
+    # bone is rotated by hand.
+    psk = read_psk_from_file(SHREK_PSK_FILEPATH)
+    armature_object = import_armature('ALIGN_TO_CHILDREN')
+    bpy.ops.object.mode_set(mode='EDIT')
+    for edit_bone in armature_object.data.edit_bones:
+        edit_bone.roll += 0.7
+    bpy.ops.object.mode_set(mode='OBJECT')
+    bones = create_psx_bones([armature_object], export_space='WORLD').bones
+    for expected, result in zip(psk.bones, bones):
+        assert (to_vector(result.psx_bone.location) - to_vector(expected.location)).length < LOCATION_TOLERANCE
+        assert quaternion_distance(to_quaternion(result.psx_bone.rotation), to_quaternion(expected.rotation)) < (
+            ROTATION_TOLERANCE
+        )
+
+
+def test_bones_without_an_original_rotation_are_used_as_is():
+    armature_object = import_armature('ALIGN_TO_CHILDREN')
+    bpy.ops.object.mode_set(mode='EDIT')
+    edit_bone = armature_object.data.edit_bones.new('New')
+    edit_bone.head, edit_bone.tail = (0.0, 0.0, 0.0), (0.0, 1.0, 0.0)
+    bpy.ops.object.mode_set(mode='OBJECT')
+    bone = armature_object.data.bones['New']
+    assert get_rotation_offset(bone).angle < 1e-6
+    assert (get_psx_bone_matrix_local(bone).to_quaternion() - bone.matrix_local.to_quaternion()).magnitude < 1e-6
+
+    # There is nothing to restore it to.
+    _select_bones(armature_object, {'New'})
+    assert bpy.ops.psk.reorient_bones(scope='SELECTED') == {'CANCELLED'}

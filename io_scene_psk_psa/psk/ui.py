@@ -1,8 +1,4 @@
-from math import degrees
-
 from bpy.types import Panel
-from mathutils import Quaternion
-
 from ..shared.operators import PSK_OT_reorient_bones
 
 
@@ -47,13 +43,11 @@ class PSK_PT_bone(Panel):
         layout.use_property_split = True
         layout.use_property_decorate = False
         bone = context.bone
-        layout.prop(bone.psk, 'rotation_offset')
-        # The offset is stored as a quaternion, which isn't very readable, so also show it as Euler angles.
-        euler = Quaternion(tuple(bone.psk.rotation_offset)).normalized().to_euler()
+        # These are only changed by importing and restoring the bones.
         col = layout.column()
         col.enabled = False
-        col.label(text='Euler: ' + ', '.join(f'{degrees(angle):.2f}°' for angle in euler))
-        layout.prop(bone.psk, 'original_head')
+        col.prop(bone.psk, 'original_rotation')
+        col.prop(bone.psk, 'original_head')
         operator = layout.operator(PSK_OT_reorient_bones.bl_idname, text='Restore Original', icon='LOOP_BACK')
         operator.scope = 'ACTIVE'
 

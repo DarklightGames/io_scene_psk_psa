@@ -31,14 +31,16 @@ class PSX_PG_material(PropertyGroup):
 
 
 class PSX_PG_bone(PropertyGroup):
-    rotation_offset: FloatVectorProperty(
-        name='Rotation Offset',
+    original_rotation: FloatVectorProperty(
+        name='Original Rotation',
         size=4,
         subtype='QUATERNION',
-        default=(1.0, 0.0, 0.0, 0.0),
-        description='The rotation that takes the orientation of this bone to the orientation it has in PSK/PSA files.\n\n'
-        'This is set when the bones are re-oriented, and is used when importing and exporting animations so that they '
-        'remain compatible with the original skeleton',
+        default=(0.0, 0.0, 0.0, 0.0),
+        description='The orientation of this bone (in armature space) when it was imported, which is the orientation '
+        'it has in PSK/PSA files.\n\n'
+        'It is used when importing and exporting animations so that they remain compatible with the original '
+        'skeleton, no matter how the bone is oriented in Blender. All zeros means that it has not been recorded, in '
+        'which case the orientation of the bone is used as is',
     )
     original_head: FloatVectorProperty(
         name='Original Head',

@@ -18,8 +18,7 @@ from psk_psa_py.shared.data import PsxBone
 from ..shared.bone_orientation import (
     capture_psk_rotations,
     reorient_edit_bones,
-    store_original_heads,
-    store_rotation_offsets,
+    store_original_transforms,
 )
 from ..shared.helpers import decode_psx_name, get_psx_names, is_bdk_addon_loaded, rgb_to_srgb
 from .properties import poly_flags_to_triangle_type_and_bit_flags
@@ -343,9 +342,7 @@ def import_psk(psk: Psk, context: Context, name: str, options: PskImportOptions)
 
     if armature_object is not None:
         armature_data = typing_cast(Armature, armature_object.data)
-        store_original_heads(armature_data)
-        if options.bone_orientation == 'ALIGN_TO_CHILDREN':
-            store_rotation_offsets(armature_data, psk_rotations)
+        store_original_transforms(armature_data, psk_rotations)
 
     result.armature_object = armature_object
     result.mesh_object = mesh_object

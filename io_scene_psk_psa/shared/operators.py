@@ -102,10 +102,10 @@ class PSK_OT_reorient_bones(Operator):
     length_mode: EnumProperty(
         name='Length',
         items=(
-            ('KEEP', 'Keep Current', 'The bones keep the length that they have'),
             ('FIXED', 'Fixed', 'The bones are given the bone length set below'),
+            ('KEEP', 'Keep Current', 'The bones keep the length that they have'),
         ),
-        default='KEEP',
+        default='FIXED',
     )
     bone_length: FloatProperty(
         default=1.0,
@@ -155,12 +155,15 @@ class PSK_OT_reorient_bones(Operator):
         if len(names) == 0:
             self.report({'WARNING'}, 'No bones to restore')
             return {'CANCELLED'}
-        restore_armature(
+        restored_count = restore_armature(
             armature_object,
             names,
             self.should_restore_position,
             self.bone_length if self.length_mode == 'FIXED' else None,
         )
+        if restored_count == 0:
+            self.report({'WARNING'}, 'None of the bones have a recorded original orientation')
+            return {'CANCELLED'}
         if _has_animation_data(armature_object):
             self.report(
                 {'WARNING'},

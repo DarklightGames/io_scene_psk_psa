@@ -3,7 +3,7 @@ class PSX_PG_material:
     mesh_triangle_bit_flags: set[str]
 
 class PSX_PG_bone:
-    rotation_offset: tuple[float, float, float, float]
+    original_rotation: tuple[float, float, float, float]
     original_head: tuple[float, float, float]
 
 class PskImportMixin:
