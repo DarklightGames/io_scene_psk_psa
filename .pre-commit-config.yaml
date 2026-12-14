@@ -1,0 +1,10 @@
+# Install the hooks with `uv run pre-commit install`.
+repos:
+  - repo: local
+    hooks:
+      # Runs the Ruff version locked in `uv.lock`, the same one CI uses.
+      - id: ruff-format
+        name: ruff format
+        entry: uv run --locked --only-group dev ruff format --force-exclude
+        language: system
+        types_or: [python, pyi]
