@@ -444,23 +444,12 @@ def create_psx_bones(
     Creates a list of PSX bones from the given armature objects and options.
     If `should_trim_whitespace` is True, leading and trailing whitespace is removed from the PSX bone names. The
     original Blender bone names remain available through `PsxBoneResult.bone_name`.
-    This function will throw a RuntimeError if multiple armature objects are passed in and the export space is not WORLD.
-    It will also throw a RuntimeError if the bone names are not unique when compared case-insensitively.
+    Armature objects that have no bones to export (e.g., because of the bone filter) are ignored.
+    This function will throw a RuntimeError if the remaining armature objects do not form a single hierarchy, or if the
+    bone names are not unique when compared case-insensitively.
     """
     if bone_collection_indices is None:
         bone_collection_indices = []
-
-    armature_tree = ObjectTree(armature_objects)
-
-    if len(armature_tree.root_nodes) >= 2:
-        root_bone_names = []
-        for root_node in armature_tree.root_nodes:
-            root_bone_names.append(root_node.object.name)
-        raise RuntimeError(
-            f'Multiple root armature objects were found: {root_bone_names}.\n'
-            'Only one root armature object is allowed.\n'
-            'To use multiple armature objects, parent them to one another in a hierarchy using Bone parenting.'
-        )
 
     # TODO: confirm this to be working with non-bone parented armature hierarchies.
 
@@ -470,7 +459,7 @@ def create_psx_bones(
         total_bone_count += len(armature_data.bones)
 
     # Store the bone names to be exported for each armature object.
-    armature_object_bone_names: dict[Object, list[str]] = dict()
+    armature_object_bone_names: dict[Object, list[str]] = {}
     for armature_object in armature_objects:
         armature_bone_collection_indices: list[int] = []
         match bone_collection_primary_key:
@@ -490,6 +479,21 @@ def create_psx_bones(
                 assert False, f'Invalid primary key: {bone_collection_primary_key}'
         bone_names = get_export_bone_names(armature_object, bone_filter_mode, armature_bone_collection_indices)
         armature_object_bone_names[armature_object] = bone_names
+
+    # Only armature objects that contribute at least one bone take part in the rest of the process. This way, armature
+    # objects whose bones have all been filtered out don't need to be part of the hierarchy.
+    armature_objects = [x for x in armature_objects if len(armature_object_bone_names[x]) > 0]
+
+    armature_tree = ObjectTree(armature_objects)
+
+    if len(armature_tree.root_nodes) >= 2:
+        root_armature_object_names = [root_node.object.name for root_node in armature_tree.root_nodes]
+        raise RuntimeError(
+            f'Multiple root armature objects were found: {root_armature_object_names}.\n'
+            'Only one root armature object is allowed.\n'
+            'To use multiple armature objects, parent them to one another in a hierarchy using Bone parenting, '
+            'or exclude the bones of the other armature objects from the export.'
+        )
 
     # Store the index of the root bone for each armature object.
     # We will need this later to correctly assign vertex weights.
