@@ -11,6 +11,7 @@ from io_scene_psk_psa.psa.importer import PsaImportOptions, import_psa
 from io_scene_psk_psa.psa.builder import PsaBuildOptions, PsaBuildSequence, build_psa
 from io_scene_psk_psa.shared.bone_orientation import get_psx_bone_matrix_local, get_rotation_offset
 from io_scene_psk_psa.shared.helpers import create_psx_bones
+from psk_psa_py.psa.writer import write_psa_to_file
 
 SHREK_PSK_FILEPATH = 'tests/data/Shrek.psk'
 SHREK_PSA_FILEPATH = 'tests/data/Shrek.psa'
@@ -126,9 +127,7 @@ def test_psa_round_trip(orientation):
         assert_psa_matches(armature_object, psa_reader)
 
 
-def assert_psa_matches(armature_object, psa_reader: PsaReader):
-    sequence_names = [x for x in psa_reader.sequences.keys()][:SEQUENCE_COUNT]
-
+def build_psa_from_actions(armature_object, psa_reader: PsaReader, sequence_names: list[str]):
     options = PsaBuildOptions()
     options.armature_objects = [armature_object]
     options.sequence_source = 'ACTIONS'
@@ -142,7 +141,12 @@ def assert_psa_matches(armature_object, psa_reader: PsaReader):
         sequence.fps = psa_reader.sequences[sequence_name].fps
         options.sequences.append(sequence)
 
-    psa = build_psa(bpy.context, options)
+    return build_psa(bpy.context, options)
+
+
+def assert_psa_matches(armature_object, psa_reader: PsaReader):
+    sequence_names = [x for x in psa_reader.sequences.keys()][:SEQUENCE_COUNT]
+    psa = build_psa_from_actions(armature_object, psa_reader, sequence_names)
     bone_count = len(psa.bones)
     assert bone_count == len(psa_reader.bones)
 
@@ -574,3 +578,60 @@ def test_psa_import_warns_about_moved_bones():
     _select_bones(armature_object, {leaf_name})
     assert bpy.ops.psk.reorient_bones(scope='SELECTED') == {'FINISHED'}
     assert not any('moved' in warning for warning in import_sequences_and_get_warnings(armature_object))
+
+
+def _snapshot_actions(sequence_names: list[str]) -> dict[tuple[str, str, int], list[float]]:
+    """The values of every F-curve key of the named actions."""
+    snapshot = {}
+    for sequence_name in sequence_names:
+        action = bpy.data.actions[sequence_name]
+        channelbags = [
+            channelbag for layer in action.layers for strip in layer.strips for channelbag in strip.channelbags
+        ]
+        for fcurve in (fcurve for channelbag in channelbags for fcurve in channelbag.fcurves):
+            snapshot[(sequence_name, fcurve.data_path, fcurve.array_index)] = [
+                point.co[1] for point in fcurve.keyframe_points
+            ]
+    return snapshot
+
+
+@pytest.mark.parametrize('orientation', ORIENTATIONS)
+def test_psa_export_and_reimport_round_trip(orientation, tmp_path):
+    # Import the PSK and its animations, export the animations, then import the exported PSA onto a fresh import of the
+    # PSK. The two armatures must end up with the same animations (apart from float drift).
+    armature_object = import_armature(orientation)
+    assert bpy.ops.psa.import_all(filepath=SHREK_PSA_FILEPATH) == {'FINISHED'}
+    with open(SHREK_PSA_FILEPATH, 'rb') as fp:
+        psa_reader = PsaReader(fp)
+        sequence_names = [x for x in psa_reader.sequences.keys()][:SEQUENCE_COUNT]
+        psa = build_psa_from_actions(armature_object, psa_reader, sequence_names)
+    expected = _snapshot_actions(sequence_names)
+    assert len(expected) > 0
+
+    exported_filepath = str(tmp_path / 'exported.psa')
+    write_psa_to_file(psa, exported_filepath)
+
+    bpy.ops.wm.read_homefile(app_template='')
+    import_armature(orientation)
+    assert bpy.ops.psa.import_all(filepath=exported_filepath) == {'FINISHED'}
+    result = _snapshot_actions(sequence_names)
+
+    assert expected.keys() <= result.keys()
+    # The export contains every bone of the armature, including the ones that the source PSA doesn't animate. Those must
+    # be left at their rest pose.
+    for key in result.keys() - expected.keys():
+        rest_value = 1.0 if key[1].endswith('rotation_quaternion') and key[2] == 0 else 0.0
+        assert all(abs(value - rest_value) < ROTATION_TOLERANCE for value in result[key]), f'{key} is not at rest'
+
+    worst_location, worst_rotation = 0.0, 0.0
+    for key, expected_values in expected.items():
+        values = result[key]
+        assert len(values) == len(expected_values), f'{key} has a different number of keys'
+        worst = max((abs(a - b) for a, b in zip(values, expected_values)), default=0.0)
+        if 'location' in key[1]:
+            worst_location = max(worst_location, worst)
+        else:
+            worst_rotation = max(worst_rotation, worst)
+    # Only float drift is expected (measured: ~4e-5 for locations, which go up to ~50 units, and ~1e-6 for rotations).
+    assert worst_location < 1e-3, f'locations differ by {worst_location}'
+    assert worst_rotation < 1e-5, f'rotations differ by {worst_rotation}'
