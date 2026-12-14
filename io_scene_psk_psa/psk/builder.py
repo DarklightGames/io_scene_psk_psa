@@ -15,8 +15,8 @@ from ..shared.helpers import (
     PskInputObjects,
     PsxBoneCollection,
     convert_bpy_quaternion_to_psx_quaternion,
-    convert_string_to_cp1252_bytes,
     create_psx_bones,
+    encode_psx_name,
     get_armature_for_mesh_object,
     get_coordinate_system_transform,
     get_materials_for_mesh_objects,
@@ -410,7 +410,7 @@ def build_psk(context: Context, input_objects: PskInputObjects, options: PskBuil
     for material in materials:
         psk_material = Psk.Material()
         material_name = material.name if material else 'None'
-        psk_material.name = convert_string_to_cp1252_bytes(material_export_names.get(material_name, material_name))
+        psk_material.name = encode_psx_name(material_export_names.get(material_name, material_name))
         psk_material.texture_index = len(psk.materials)
         if material is not None:
             psk_material.poly_flags = triangle_type_and_bit_flags_to_poly_flags(
@@ -422,7 +422,7 @@ def build_psk(context: Context, input_objects: PskInputObjects, options: PskBuil
     if len(psk.materials) == 0:
         # Add a default material if no materials are present.
         psk_material = Psk.Material()
-        psk_material.name = convert_string_to_cp1252_bytes('None')
+        psk_material.name = encode_psx_name('None')
         psk.materials.append(psk_material)
 
     context.window_manager.progress_begin(0, len(input_objects.mesh_dfs_objects))

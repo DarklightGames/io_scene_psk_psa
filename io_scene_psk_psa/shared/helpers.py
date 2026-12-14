@@ -201,12 +201,22 @@ def is_bdk_addon_loaded() -> bool:
     return 'bdk' in dir(bpy.ops)
 
 
-def convert_string_to_cp1252_bytes(string: str) -> bytes:
+# The encoding used for names (bones, sequences, materials etc.) in PSK and PSA files.
+PSX_NAME_ENCODING = 'latin-1'
+
+
+def decode_psx_name(name: bytes) -> str:
+    """Decodes a name read from a PSK or PSA file."""
+    return name.decode(PSX_NAME_ENCODING)
+
+
+def encode_psx_name(name: str) -> bytes:
+    """Encodes a name to be written to a PSK or PSA file."""
     try:
-        return bytes(string, encoding='windows-1252')
+        return name.encode(PSX_NAME_ENCODING)
     except UnicodeEncodeError as e:
         raise RuntimeError(
-            f'The string "{string}" contains characters that cannot be encoded in the Windows-1252 codepage'
+            f'The string "{name}" contains characters that cannot be encoded in the Latin-1 (ISO-8859-1) codepage'
         ) from e
 
 
@@ -225,7 +235,7 @@ def create_psx_bones_from_blender_bones(
     psx_bones: list[PsxBone] = []
     for bone in bones:
         psx_bone = PsxBone()
-        psx_bone.name = convert_string_to_cp1252_bytes(bone.name)
+        psx_bone.name = encode_psx_name(bone.name)
 
         if bone.parent is not None:
             try:
@@ -552,7 +562,7 @@ def create_psx_bones(
                 new_parent_index = None
                 for bone_index, bone in enumerate(bones):
                     if (
-                        bone.psx_bone.name == convert_string_to_cp1252_bytes(armature_object.parent_bone)
+                        bone.psx_bone.name == encode_psx_name(armature_object.parent_bone)
                         and bone.armature_object == armature_object.parent
                     ):
                         new_parent_index = bone_index
@@ -580,7 +590,7 @@ def create_psx_bones(
                 raise RuntimeError('Cannot export to Armature space when multiple armatures are being exported.')
 
             armature_data = typing_cast(Armature, root_bone_armature_object.data)
-            matrix_local = armature_data.bones[root_bone.name.decode('windows-1252')].matrix_local
+            matrix_local = armature_data.bones[decode_psx_name(root_bone.name)].matrix_local
             location, rotation, _ = matrix_local.decompose()
             root_bone.location = convert_vector_to_vector3(location)
             root_bone.rotation = convert_bpy_quaternion_to_psx_quaternion(rotation)
@@ -593,7 +603,7 @@ def create_psx_bones(
             assert False, f'Invalid export space: {export_space}'
 
     # Check if there are bone name conflicts between armatures.
-    bone_name_counts = Counter(bone.psx_bone.name.decode('windows-1252').upper() for bone in bones)
+    bone_name_counts = Counter(decode_psx_name(bone.psx_bone.name).upper() for bone in bones)
     for bone_name, count in bone_name_counts.items():
         if count > 1:
             raise RuntimeError(

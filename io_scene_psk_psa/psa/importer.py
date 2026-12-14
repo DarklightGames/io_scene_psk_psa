@@ -10,6 +10,7 @@ from mathutils import Quaternion, Vector
 from psk_psa_py.psa.reader import PsaReader
 from psk_psa_py.shared.data import PsxBone
 
+from ..shared.helpers import decode_psx_name
 from ..shared.types import PSX_PG_action_export
 from .config import REMOVE_TRACK_LOCATION, REMOVE_TRACK_ROTATION, PsaConfig
 
@@ -231,7 +232,7 @@ def import_psa(
     duplicate_mappings = []
 
     for psa_bone_index, psa_bone in enumerate(psa_reader.bones):
-        psa_bone_name: str = psa_bone.name.decode('windows-1252')
+        psa_bone_name: str = decode_psx_name(psa_bone.name)
         armature_bone_index = _get_armature_bone_index_for_psa_bone(
             psa_bone_name, armature_bone_names, options.bone_mapping
         )
@@ -325,7 +326,7 @@ def import_psa(
     actions = []
     for sequence_index, sequence in enumerate(sequences):
         # Add the action.
-        sequence_name = sequence.name.decode('windows-1252')
+        sequence_name = decode_psx_name(sequence.name)
         action_name = options.action_name_prefix + sequence_name
 
         # Get the bone track flags for this sequence, or an empty dictionary if none exist.
@@ -454,7 +455,7 @@ def import_psa(
         if options.should_write_metadata:
             pg = typing_cast(PSX_PG_action_export, action.psa_export)
             pg.fps = target_fps
-            pg.group = sequence.group.decode('windows-1252', errors='ignore')
+            pg.group = decode_psx_name(sequence.group)
 
         action.use_fake_user = options.should_use_fake_user
 

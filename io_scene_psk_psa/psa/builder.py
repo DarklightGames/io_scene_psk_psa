@@ -7,6 +7,8 @@ from ..shared.helpers import (
     convert_bpy_quaternion_to_psx_quaternion,
     convert_vector_to_vector3,
     create_psx_bones,
+    decode_psx_name,
+    encode_psx_name,
     get_coordinate_system_transform,
 )
 
@@ -227,20 +229,10 @@ def build_psa(context: Context, options: PsaBuildOptions) -> Psa:
 
         psa_sequence = Psa.Sequence()
 
-        try:
-            psa_sequence.name = bytes(export_sequence.name, encoding='windows-1252')
-        except UnicodeEncodeError:
-            raise RuntimeError(
-                f'Sequence name "{export_sequence.name}" contains characters that cannot be encoded in the Windows-1252 codepage'
-            )
+        psa_sequence.name = encode_psx_name(export_sequence.name)
 
-        try:
-            if export_sequence.group is not None:
-                psa_sequence.group = bytes(export_sequence.group, encoding='windows-1252')
-        except UnicodeDecodeError:
-            raise RuntimeError(
-                f'Group name "{export_sequence.group} contains characters that cannot be encoded in the Windows-1252 codepage'
-            )
+        if export_sequence.group is not None:
+            psa_sequence.group = encode_psx_name(export_sequence.group)
 
         psa_sequence.frame_count = frame_count
         psa_sequence.frame_start_index = frame_start_index
@@ -287,7 +279,7 @@ def build_psa(context: Context, options: PsaBuildOptions) -> Psa:
                 continue
 
             assert bone.armature_object.pose
-            pose_bone = bone.armature_object.pose.bones[bone.psx_bone.name.decode('windows-1252')]
+            pose_bone = bone.armature_object.pose.bones[decode_psx_name(bone.psx_bone.name)]
 
             export_bones.append(PsaExportBone(pose_bone, bone.armature_object, armature_scales[bone.armature_object]))
 

@@ -7,6 +7,7 @@ from bpy.types import Context, Event, Object, Operator, OperatorFileListElement
 from bpy_extras.io_utils import ImportHelper
 from psk_psa_py.psa.reader import PsaReader
 
+from ...shared.helpers import decode_psx_name
 from ..config import read_psa_config
 from ..importer import BoneMapping, PsaImportOptions, import_psa
 from .properties import PsaImportMixin, get_visible_sequences
@@ -113,10 +114,10 @@ def load_psa_file(context, filepath: str):
         psa_reader = PsaReader.from_path(p)
         for sequence in psa_reader.sequences.values():
             item = pg.sequence_list.add()
-            item.action_name = sequence.name.decode('windows-1252')
+            item.action_name = decode_psx_name(sequence.name)
         for psa_bone in psa_reader.bones:
             item = pg.psa.bones.add()
-            item.bone_name = psa_bone.name.decode('windows-1252')
+            item.bone_name = decode_psx_name(psa_bone.name)
     except Exception as e:
         pg.psa_error = str(e)
 
