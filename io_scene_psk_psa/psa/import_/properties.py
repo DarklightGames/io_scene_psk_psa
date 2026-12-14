@@ -12,6 +12,8 @@ from bpy.props import (
 )
 from bpy.types import PropertyGroup, Text
 
+from ...shared.types import trim_name_whitespace_property
+
 
 class PSA_PG_import_action_list_item(PropertyGroup):
     action_name: StringProperty(options=set())
@@ -105,7 +107,10 @@ class PsaImportMixin:
         'Recommended if you do not plan on editing the actions directly',
     )
     bone_mapping_is_case_sensitive: BoolProperty(default=False, name='Case Sensitive')
-    bone_mapping_should_ignore_trailing_whitespace: BoolProperty(default=True, name='Ignore Trailing Whitespace')
+    should_trim_name_whitespace: trim_name_whitespace_property(
+        'Remove leading and trailing whitespace from bone and sequence names.\n\n'
+        'Bone names in the armature are also trimmed when matching them against the bone names in the PSA'
+    )
     fps_source: EnumProperty(name='FPS Source', items=fps_source_items)
     fps_custom: FloatProperty(
         default=30.0,

@@ -19,6 +19,17 @@ def draw_bone_filter_mode(layout: UILayout, pg, should_always_show_bone_collecti
         item_layout.enabled = should_always_show_bone_collections or is_bone_filter_mode_item_available(pg, identifier)
 
 
+def draw_advanced_panel(layout: UILayout, pg):
+    """Draws the Advanced panel shared by the export operators."""
+    advanced_header, advanced_panel = layout.panel('advanced_panel_id', default_closed=True)
+    advanced_header.label(text='Advanced')
+    if advanced_panel:
+        col = advanced_panel.column()
+        col.use_property_split = True
+        col.use_property_decorate = False
+        col.prop(pg, 'should_trim_name_whitespace')
+
+
 class PSX_PT_scene(Panel):
     bl_idname = 'PSX_PT_scene'
     bl_label = 'PSK Export'

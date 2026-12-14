@@ -16,7 +16,7 @@ from ...shared.helpers import (
     populate_bone_collection_list,
 )
 from ...shared.operators import PSK_OT_bone_collection_list_populate, PSK_OT_bone_collection_list_select_all
-from ...shared.ui import draw_bone_filter_mode
+from ...shared.ui import draw_advanced_panel, draw_bone_filter_mode
 from ..builder import (
     PskBuildOptions,
     build_psk,
@@ -271,6 +271,7 @@ def get_psk_build_options_from_property_group(scene: Scene, pg: PskExportMixin) 
     options.forward_axis = transform_source.forward_axis
     options.up_axis = transform_source.up_axis
     options.should_export_vertex_normals = pg.should_export_vertex_normals
+    options.should_trim_name_whitespace = pg.should_trim_name_whitespace
 
     return options
 
@@ -439,6 +440,8 @@ class PSK_OT_export_collection(Operator, ExportHelper, PskExportMixin):
             flow.use_property_decorate = False
             flow.prop(self, 'should_export_vertex_normals', text='Vertex Normals')
 
+        draw_advanced_panel(layout, self)
+
 
 class PSK_OT_export(Operator, ExportHelper):
     bl_idname = 'psk.export'
@@ -565,6 +568,8 @@ class PSK_OT_export(Operator, ExportHelper):
             flow.use_property_split = True
             flow.use_property_decorate = False
             flow.prop(pg, 'should_export_vertex_normals', text='Vertex Normals')
+
+        draw_advanced_panel(layout, pg)
 
     def execute(self, context):
         pg = context.scene.psk_export

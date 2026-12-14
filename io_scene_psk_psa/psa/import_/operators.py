@@ -8,6 +8,7 @@ from bpy_extras.io_utils import ImportHelper
 from psk_psa_py.psa.reader import PsaReader
 
 from ..config import read_psa_config
+from ...shared.helpers import decode_psx_name
 from ..importer import BoneMapping, PsaImportOptions, import_psa
 from .properties import PsaImportMixin, get_visible_sequences
 
@@ -111,12 +112,13 @@ def load_psa_file(context, filepath: str):
         # Read the file and populate the action list.
         p = os.path.abspath(filepath)
         psa_reader = PsaReader.from_path(p)
-        for sequence in psa_reader.sequences.values():
+        # The sequence's key in the PSA reader is stored, since it is used to look the sequence up when importing.
+        for sequence_key in psa_reader.sequences.keys():
             item = pg.sequence_list.add()
-            item.action_name = sequence.name.decode('windows-1252')
+            item.action_name = sequence_key
         for psa_bone in psa_reader.bones:
             item = pg.psa.bones.add()
-            item.bone_name = psa_bone.name.decode('windows-1252')
+            item.bone_name = decode_psx_name(psa_bone.name)
     except Exception as e:
         pg.psa_error = str(e)
 
@@ -148,7 +150,11 @@ class PSA_OT_import_drag_and_drop(Operator, PsaImportMixin):
 
             sequences_count += len(sequence_names)
 
-            result = _import_psa(context, options, psa_path, context.view_layer.objects.active)
+            try:
+                result = _import_psa(context, options, psa_path, context.view_layer.objects.active)
+            except RuntimeError as e:
+                self.report({'ERROR'}, f'Failed to import "{psa_path}": {e}')
+                return {'CANCELLED'}
             warnings.extend(result.warnings)
 
         if len(warnings) > 0:
@@ -192,10 +198,8 @@ def psa_import_options_from_property_group(pg: PsaImportMixin, sequence_names: I
     options.should_write_keyframes = pg.should_write_keyframes
     options.should_write_scale_keys = pg.should_write_scale_keys
     options.should_convert_to_samples = pg.should_convert_to_samples
-    options.bone_mapping = BoneMapping(
-        is_case_sensitive=pg.bone_mapping_is_case_sensitive,
-        should_ignore_trailing_whitespace=pg.bone_mapping_should_ignore_trailing_whitespace,
-    )
+    options.bone_mapping = BoneMapping(is_case_sensitive=pg.bone_mapping_is_case_sensitive)
+    options.should_trim_name_whitespace = pg.should_trim_name_whitespace
     options.fps_source = pg.fps_source
     options.fps_custom = pg.fps_custom
     options.translation_scale = pg.translation_scale
@@ -247,10 +251,8 @@ class PSA_OT_import_all(Operator, PsaImportMixin):
 
         options = PsaImportOptions(
             action_name_prefix=self.action_name_prefix,
-            bone_mapping=BoneMapping(
-                is_case_sensitive=self.bone_mapping_is_case_sensitive,
-                should_ignore_trailing_whitespace=self.bone_mapping_should_ignore_trailing_whitespace,
-            ),
+            bone_mapping=BoneMapping(is_case_sensitive=self.bone_mapping_is_case_sensitive),
+            should_trim_name_whitespace=self.should_trim_name_whitespace,
             fps_custom=self.fps_custom,
             fps_source=self.fps_source,
             sequence_names=sequence_names,
@@ -267,7 +269,11 @@ class PSA_OT_import_all(Operator, PsaImportMixin):
 
         assert context.view_layer
         assert context.view_layer.objects.active
-        result = _import_psa(context, options, self.filepath, context.view_layer.objects.active)
+        try:
+            result = _import_psa(context, options, self.filepath, context.view_layer.objects.active)
+        except RuntimeError as e:
+            self.report({'ERROR'}, f'Failed to import "{self.filepath}": {e}')
+            return {'CANCELLED'}
 
         if len(result.warnings) > 0:
             message = f'Imported {len(options.sequence_names)} action(s) with {len(result.warnings)} warning(s)\n'
@@ -313,7 +319,11 @@ class PSA_OT_import(Operator, ImportHelper, PsaImportMixin):
             self.report({'ERROR_INVALID_CONTEXT'}, 'No sequences selected')
             return {'CANCELLED'}
 
-        result = _import_psa(context, options, self.filepath, context.view_layer.objects.active)
+        try:
+            result = _import_psa(context, options, self.filepath, context.view_layer.objects.active)
+        except RuntimeError as e:
+            self.report({'ERROR'}, f'Failed to import "{self.filepath}": {e}')
+            return {'CANCELLED'}
 
         if len(result.warnings) > 0:
             message = f'Imported {len(options.sequence_names)} action(s) with {len(result.warnings)} warning(s)\n'
@@ -401,7 +411,6 @@ class PSA_OT_import(Operator, ImportHelper, PsaImportMixin):
                 col.use_property_split = True
                 col.use_property_decorate = False
                 col.prop(self, 'bone_mapping_is_case_sensitive')
-                col.prop(self, 'bone_mapping_should_ignore_trailing_whitespace')
 
             col = advanced_panel.column()
             col.use_property_split = True
@@ -414,6 +423,7 @@ class PSA_OT_import(Operator, ImportHelper, PsaImportMixin):
             col.prop(self, 'should_use_fake_user')
             col.prop(self, 'should_stash')
             col.prop(self, 'should_use_config_file')
+            col.prop(self, 'should_trim_name_whitespace')
 
 
 def draw_psa_import_options_no_panels(layout, pg: PsaImportMixin):
@@ -445,7 +455,6 @@ def draw_psa_import_options_no_panels(layout, pg: PsaImportMixin):
     col.use_property_split = True
     col.use_property_decorate = False
     col.prop(pg, 'bone_mapping_is_case_sensitive')
-    col.prop(pg, 'bone_mapping_should_ignore_trailing_whitespace')
 
     col = layout.column()
     col.use_property_split = True
@@ -458,6 +467,7 @@ def draw_psa_import_options_no_panels(layout, pg: PsaImportMixin):
     col.prop(pg, 'should_use_fake_user')
     col.prop(pg, 'should_stash')
     col.prop(pg, 'should_use_config_file')
+    col.prop(pg, 'should_trim_name_whitespace')
 
 
 _classes = (

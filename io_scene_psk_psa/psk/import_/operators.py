@@ -22,6 +22,7 @@ def get_psk_import_options_from_properties(property_group: PskImportMixin):
     options.should_import_materials = property_group.should_import_materials
     options.should_import_shape_keys = property_group.should_import_shape_keys
     options.scale = property_group.scale
+    options.should_trim_name_whitespace = property_group.should_trim_name_whitespace
 
     if property_group.bdk_repository_id:
         options.bdk_repository_id = property_group.bdk_repository_id
@@ -75,6 +76,14 @@ def psk_import_draw(layout: UILayout, props: PskImportMixin):
         col.use_property_decorate = False
         col.prop(props, 'scale')
 
+    advanced_header, advanced_panel = layout.panel('advanced_panel_id', default_closed=True)
+    advanced_header.label(text='Advanced')
+    if advanced_panel:
+        col = advanced_panel.column()
+        col.use_property_split = True
+        col.use_property_decorate = False
+        col.prop(props, 'should_trim_name_whitespace')
+
 
 class PSK_OT_import(Operator, ImportHelper, PskImportMixin):
     bl_idname = 'psk.import_file'
@@ -98,7 +107,11 @@ class PSK_OT_import(Operator, ImportHelper, PskImportMixin):
 
         name = os.path.splitext(os.path.basename(self.filepath))[0]
         options = get_psk_import_options_from_properties(self)
-        result = import_psk(psk, context, name, options)
+        try:
+            result = import_psk(psk, context, name, options)
+        except RuntimeError as e:
+            self.report({'ERROR'}, f'Failed to import "{self.filepath}": {e}')
+            return {'CANCELLED'}
 
         if len(result.warnings):
             message = f'PSK imported as "{result.root_object.name}" with {len(result.warnings)} warning(s)\n'
@@ -152,7 +165,11 @@ class PSK_OT_import_drag_and_drop(Operator, PskImportMixin):
                 return {'CANCELLED'}
 
             name = os.path.splitext(file.name)[0]
-            result = import_psk(psk, context, name, options)
+            try:
+                result = import_psk(psk, context, name, options)
+            except RuntimeError as e:
+                self.report({'ERROR'}, f'Failed to import "{filepath}": {e}')
+                return {'CANCELLED'}
             if result.warnings:
                 warning_count += len(result.warnings)
 

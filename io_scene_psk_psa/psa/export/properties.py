@@ -16,7 +16,13 @@ from bpy.types import Action, AnimData, Context, Object, PropertyGroup
 
 from ...shared.dfs import dfs_view_layer_objects
 from ...shared.helpers import populate_bone_collection_list
-from ...shared.types import ExportSpaceMixin, PsxBoneExportMixin, TransformMixin, TransformSourceMixin
+from ...shared.types import (
+    ExportSpaceMixin,
+    PsxBoneExportMixin,
+    TransformMixin,
+    TransformSourceMixin,
+    trim_name_whitespace_property,
+)
 
 
 def psa_export_property_group_animation_data_override_poll(_context, obj):
@@ -277,6 +283,9 @@ class PsaExportMixin(PropertyGroup, TransformMixin, ExportSpaceMixin, PsxBoneExp
         description="The source of the exported sequence's group property",
         items=group_source_items,
         default='ACTIONS',
+    )
+    should_trim_name_whitespace: trim_name_whitespace_property(
+        'Remove leading and trailing whitespace from bone and sequence names'
     )
     group_custom: StringProperty(
         name='Group',

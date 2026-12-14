@@ -3,6 +3,8 @@ import sys
 from bpy.props import BoolProperty, EnumProperty, FloatProperty, StringProperty
 from bpy.types import PropertyGroup
 
+from ..shared.types import trim_name_whitespace_property
+
 mesh_triangle_types_items = (
     ('NORMAL', 'Normal', 'Normal one-sided', 0),
     ('NORMAL_TWO_SIDED', 'Normal Two-Sided', 'Normal but two-sided', 1),
@@ -129,6 +131,7 @@ class PskImportMixin:
         default=1.0,
         soft_min=0.0,
     )
+    should_trim_name_whitespace: trim_name_whitespace_property('Remove leading and trailing whitespace from bone names')
     bdk_repository_id: StringProperty(
         name='BDK Repository ID',
         default='',

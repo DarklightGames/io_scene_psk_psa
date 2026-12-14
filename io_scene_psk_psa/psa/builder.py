@@ -7,7 +7,10 @@ from ..shared.helpers import (
     convert_bpy_quaternion_to_psx_quaternion,
     convert_vector_to_vector3,
     create_psx_bones,
+    encode_psx_name,
     get_coordinate_system_transform,
+    raise_if_duplicate_names,
+    trim_name,
 )
 
 
@@ -44,6 +47,7 @@ class PsaBuildOptions:
         self.forward_axis = 'X'
         self.up_axis = 'Z'
         self.sequence_source = 'ACTIONS'  # One of ('ACTIONS', 'TIMELINE_MARKERS', 'NLA_STRIPS')
+        self.should_trim_name_whitespace = True
 
     @property
     def bone_collection_primary_key(self) -> str:
@@ -152,6 +156,11 @@ def _get_sequence_frame_count(export_sequence: PsaBuildSequence) -> int:
     return max(1, max(export_sequence.key_quota, int(frame_count_raw * export_sequence.compression_ratio)))
 
 
+def get_export_sequence_name(name: str, prefix: str, suffix: str, should_trim_whitespace: bool) -> str:
+    """Returns the name that a sequence will be exported with."""
+    return trim_name(f'{prefix}{name}{suffix}', should_trim_whitespace)
+
+
 def build_psa(context: Context, options: PsaBuildOptions) -> Psa:
 
     assert context.scene
@@ -177,6 +186,7 @@ def build_psa(context: Context, options: PsaBuildOptions) -> Psa:
         bone_filter_mode=options.bone_filter_mode,
         bone_collection_indices=options.bone_collection_indices,
         bone_collection_primary_key=options.bone_collection_primary_key,
+        should_trim_whitespace=options.should_trim_name_whitespace,
     )
 
     # Build list of PSA bones.
@@ -188,10 +198,17 @@ def build_psa(context: Context, options: PsaBuildOptions) -> Psa:
     if len(psa.bones) == 0:
         raise RuntimeError('No bones available for export')
 
-    # Add prefixes and suffices to the names of the export sequences and strip whitespace.
+    # Add prefixes and suffixes to the names of the export sequences and, optionally, trim whitespace.
     for export_sequence in options.sequences:
-        export_sequence.name = f'{options.sequence_name_prefix}{export_sequence.name}{options.sequence_name_suffix}'
-        export_sequence.name = export_sequence.name.strip()
+        export_sequence.name = get_export_sequence_name(
+            export_sequence.name,
+            options.sequence_name_prefix,
+            options.sequence_name_suffix,
+            options.should_trim_name_whitespace,
+        )
+
+    # Sequence names must be unique, otherwise sequences would overwrite one another.
+    raise_if_duplicate_names((x.name for x in options.sequences), 'sequence', options.should_trim_name_whitespace)
 
     # Save each armature object's current action and frame so that we can restore the state once we are done.
     saved_armature_object_actions = {
@@ -227,20 +244,10 @@ def build_psa(context: Context, options: PsaBuildOptions) -> Psa:
 
         psa_sequence = Psa.Sequence()
 
-        try:
-            psa_sequence.name = bytes(export_sequence.name, encoding='windows-1252')
-        except UnicodeEncodeError:
-            raise RuntimeError(
-                f'Sequence name "{export_sequence.name}" contains characters that cannot be encoded in the Windows-1252 codepage'
-            )
+        psa_sequence.name = encode_psx_name(export_sequence.name)
 
-        try:
-            if export_sequence.group is not None:
-                psa_sequence.group = bytes(export_sequence.group, encoding='windows-1252')
-        except UnicodeDecodeError:
-            raise RuntimeError(
-                f'Group name "{export_sequence.group} contains characters that cannot be encoded in the Windows-1252 codepage'
-            )
+        if export_sequence.group is not None:
+            psa_sequence.group = encode_psx_name(export_sequence.group)
 
         psa_sequence.frame_count = frame_count
         psa_sequence.frame_start_index = frame_start_index
@@ -287,7 +294,8 @@ def build_psa(context: Context, options: PsaBuildOptions) -> Psa:
                 continue
 
             assert bone.armature_object.pose
-            pose_bone = bone.armature_object.pose.bones[bone.psx_bone.name.decode('windows-1252')]
+            assert bone.bone_name is not None
+            pose_bone = bone.armature_object.pose.bones[bone.bone_name]
 
             export_bones.append(PsaExportBone(pose_bone, bone.armature_object, armature_scales[bone.armature_object]))
 

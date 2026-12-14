@@ -14,7 +14,7 @@ from mathutils import Matrix, Quaternion, Vector
 from psk_psa_py.psk.data import Psk
 from psk_psa_py.shared.data import PsxBone
 
-from ..shared.helpers import is_bdk_addon_loaded, rgb_to_srgb
+from ..shared.helpers import decode_psx_name, get_psx_names, is_bdk_addon_loaded, rgb_to_srgb
 from .properties import poly_flags_to_triangle_type_and_bit_flags
 
 
@@ -33,6 +33,7 @@ class PskImportOptions:
         self.scale = 1.0
         self.bdk_repository_id: str | None = None
         self.should_import_smoothing_groups = True
+        self.should_trim_name_whitespace = True
 
 
 class ImportBone:
@@ -71,6 +72,10 @@ def import_psk(psk: Psk, context: Context, name: str, options: PskImportOptions)
 
     assert context.scene
     assert bpy.context.view_layer
+
+    # Decode the bone names up-front so that both the bones and the vertex groups use the same names, and so that any
+    # name clashes are reported before anything is created.
+    bone_names = get_psx_names((x.name for x in psk.bones), options.should_trim_name_whitespace, 'bone')
 
     if options.should_import_armature:
         # Armature
@@ -117,12 +122,10 @@ def import_psk(psk: Psk, context: Context, name: str, options: PskImportOptions)
         # Create all the bones up-front.
         # This allows us to set up the parent-child relationships properly even if the parent bone comes after the child bone in the PSK file.
         for import_bone in import_bones:
-            bone_name = import_bone.psk_bone.name.decode('utf-8')
-            edit_bone = armature_data.edit_bones.new(bone_name)
+            armature_data.edit_bones.new(bone_names[import_bone.index])
 
         for import_bone in import_bones:
-            bone_name = import_bone.psk_bone.name.decode('utf-8')
-            edit_bone = armature_data.edit_bones[bone_name]
+            edit_bone = armature_data.edit_bones[import_bone.index]
 
             if import_bone.parent is not None:
                 edit_bone.parent = armature_data.edit_bones[import_bone.psk_bone.parent_index]
@@ -144,7 +147,7 @@ def import_psk(psk: Psk, context: Context, name: str, options: PskImportOptions)
         # Materials
         if options.should_import_materials:
             for material_index, psk_material in enumerate(psk.materials):
-                material_name = psk_material.name.decode('utf-8')
+                material_name = decode_psx_name(psk_material.name)
                 material = None
 
                 if options.should_reuse_materials and material_name in bpy.data.materials:
@@ -276,8 +279,8 @@ def import_psk(psk: Psk, context: Context, name: str, options: PskImportOptions)
         # Get a list of all bones that have weights associated with them.
         vertex_group_bone_indices = set(map(lambda weight: weight.bone_index, psk.weights))
         vertex_groups: list[VertexGroup | None] = [None] * len(psk.bones)
-        for bone_index, psk_bone in map(lambda x: (x, psk.bones[x]), vertex_group_bone_indices):
-            vertex_groups[bone_index] = mesh_object.vertex_groups.new(name=psk_bone.name.decode('windows-1252'))
+        for bone_index in vertex_group_bone_indices:
+            vertex_groups[bone_index] = mesh_object.vertex_groups.new(name=bone_names[bone_index])
 
         for weight in psk.weights:
             vertex_groups[weight.bone_index].add((weight.point_index,), weight.weight, 'ADD')
@@ -290,7 +293,7 @@ def import_psk(psk: Psk, context: Context, name: str, options: PskImportOptions)
                 mesh_object.shape_key_add(name='MORPH_BASE', from_mix=False)
 
             for morph_info in psk.morph_infos:
-                shape_key = mesh_object.shape_key_add(name=morph_info.name.decode('windows-1252'), from_mix=False)
+                shape_key = mesh_object.shape_key_add(name=decode_psx_name(morph_info.name), from_mix=False)
                 shape_key.value = 0.0
 
                 for _ in range(morph_info.vertex_count):
