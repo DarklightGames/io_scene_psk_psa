@@ -146,6 +146,12 @@ def _get_pose_bone_location_and_rotation(
     return location, rotation
 
 
+def _get_sequence_frame_count(export_sequence: PsaBuildSequence) -> int:
+    """Returns the number of frames that will be sampled for the sequence, taking the compression ratio into account."""
+    frame_count_raw = abs(export_sequence.nla_state.frame_end - export_sequence.nla_state.frame_start) + 1
+    return max(1, max(export_sequence.key_quota, int(frame_count_raw * export_sequence.compression_ratio)))
+
+
 def build_psa(context: Context, options: PsaBuildOptions) -> Psa:
 
     assert context.scene
@@ -197,18 +203,20 @@ def build_psa(context: Context, options: PsaBuildOptions) -> Psa:
     # We actually alter the timeline frame and simply record the resultant pose bone matrices.
     frame_start_index = 0
 
-    context.window_manager.progress_begin(0, len(options.sequences))
+    # Progress is tracked by the number of frames sampled, since sequences can vary greatly in length.
+    total_frame_count = sum(_get_sequence_frame_count(x) for x in options.sequences)
+    context.window_manager.progress_begin(0, total_frame_count)
 
     coordinate_system_transform = get_coordinate_system_transform(options.forward_axis, options.up_axis)
 
-    for export_sequence_index, export_sequence in enumerate(options.sequences):
+    for export_sequence in options.sequences:
         frame_start = export_sequence.nla_state.frame_start
         frame_end = export_sequence.nla_state.frame_end
 
         # Calculate the frame step based on the compression factor.
         frame_extents = abs(frame_end - frame_start)
         frame_count_raw = frame_extents + 1
-        frame_count = max(1, max(export_sequence.key_quota, int(frame_count_raw * export_sequence.compression_ratio)))
+        frame_count = _get_sequence_frame_count(export_sequence)
         frame_step = frame_extents / (frame_count - 1) if frame_count > 1 else 0.0
 
         # If this is a reverse sequence, we need to reverse the frame step.
@@ -292,7 +300,7 @@ def build_psa(context: Context, options: PsaBuildOptions) -> Psa:
                 next_frame: int | None = None
                 next_frame_bone_poses: list[tuple[Vector, Quaternion]] = []
 
-                for _ in range(frame_count):
+                for frame_index in range(frame_count):
                     if last_frame is None or last_frame != int(frame):
                         # Populate the bone poses for frame A.
                         last_frame = int(frame)
@@ -351,8 +359,9 @@ def build_psa(context: Context, options: PsaBuildOptions) -> Psa:
                             add_key(location, rotation)
 
                     frame += frame_step
+                    context.window_manager.progress_update(frame_start_index + frame_index + 1)
             case 'SUBFRAME':
-                for _ in range(frame_count):
+                for frame_index in range(frame_count):
                     context.scene.frame_set(frame=int(frame), subframe=frame % 1.0)
 
                     for export_bone in export_bones:
@@ -367,12 +376,11 @@ def build_psa(context: Context, options: PsaBuildOptions) -> Psa:
                         add_key(location, rotation)
 
                     frame += frame_step
+                    context.window_manager.progress_update(frame_start_index + frame_index + 1)
 
         frame_start_index += frame_count
 
         psa.sequences[export_sequence.name] = psa_sequence
-
-        context.window_manager.progress_update(export_sequence_index)
 
     # Restore the previous actions & frame.
     for armature_object, action in saved_armature_object_actions.items():
