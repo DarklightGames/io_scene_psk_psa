@@ -97,6 +97,13 @@ uv run test               # Test against the newest supported Blender version
 uv run test 5.0 5.2       # Test against specific versions
 uv run test all           # Test against all supported versions
 uv run test -- -k psa     # Pass extra arguments to pytest
+uv run ruff format        # Format the code (CI fails if it isn't formatted)
+```
+
+To format code automatically on every commit, install the pre-commit hook once:
+
+```bash
+uv run pre-commit install
 ```
 
 To build the extension archive:

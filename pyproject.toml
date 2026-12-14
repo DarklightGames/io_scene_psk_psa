@@ -24,6 +24,7 @@ build-backend = "uv_build"
 dev = [
     # Type stubs for the oldest supported Blender, to flag use of newer APIs.
     "fake-bpy-module-5.0",
+    "pre-commit",
     "pytest",
     "pytest-cov",
     "ruff>=0.17.4",
