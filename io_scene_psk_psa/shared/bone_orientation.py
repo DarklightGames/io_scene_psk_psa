@@ -18,7 +18,8 @@ original (un-reoriented) skeleton. A bone with an identity offset behaves exactl
 from collections.abc import Iterable, Mapping
 from math import degrees
 
-from bpy.types import Armature, Bone, EditBone, PoseBone
+import bpy
+from bpy.types import Armature, Bone, EditBone, Object, PoseBone
 from mathutils import Matrix, Quaternion, Vector
 
 bone_orientation_items = (
@@ -281,15 +282,111 @@ def reorient_edit_bones(
                 edit_bone.use_connect = True
 
 
-def store_rotation_offsets(armature_data: Armature, psk_rotations: Mapping[str, Quaternion]):
+def store_rotation_offsets(
+    armature_data: Armature, psk_rotations: Mapping[str, Quaternion], names: Iterable[str] | None = None
+):
     """
-    Stores the offset between the Blender frame and the given PSK frame on each bone.
+    Stores the offset between the Blender frame and the given PSK frame on each bone (or just the named ones).
     Must be called in object mode (the properties are discarded when leaving edit mode otherwise).
     """
+    selected_names = None if names is None else set(names)
     for bone in armature_data.bones:
+        if selected_names is not None and bone.name not in selected_names:
+            continue
         psk_rotation = psk_rotations.get(bone.name)
         if psk_rotation is None:
             continue
         offset = bone.matrix_local.to_quaternion().inverted() @ psk_rotation
         offset.normalize()
+        if offset.w < 0.0:
+            # q and -q are the same rotation. Keep the identity as exactly (1, 0, 0, 0).
+            offset.negate()
         bone.psk.rotation_offset = (offset.w, offset.x, offset.y, offset.z)
+
+
+def store_original_heads(armature_data: Armature):
+    """
+    Stores the current head position of every bone, so that it can be restored later.
+    Must be called in object mode.
+    """
+    for bone in armature_data.bones:
+        bone.psk.original_head = tuple(bone.head_local)
+
+
+def restore_edit_bones(
+    armature_data: Armature,
+    names: Iterable[str],
+    psk_rotations: Mapping[str, Quaternion],
+    should_restore_position: bool = True,
+    length: float | None = None,
+):
+    """
+    Restores the named edit bones to their original orientation (their PSK frame) and, optionally, their original
+    head position. Must be called in edit mode.
+
+    @param psk_rotations: The armature-space PSK-frame rotation of every bone, by name (see `capture_psk_rotations`).
+    @param length: The length of the restored bones. If None, the bones keep their current length.
+    """
+    names = set(names)
+    edit_bones = armature_data.edit_bones
+
+    # Moving the head or the tail of a bone also moves its connected neighbours, so disconnect them. Their heads are
+    # left where they are.
+    for edit_bone in edit_bones:
+        if edit_bone.name in names:
+            edit_bone.use_connect = False
+            for child in edit_bone.children:
+                child.use_connect = False
+
+    for name in names:
+        edit_bone = edit_bones[name]
+        psk_rotation = psk_rotations[name]
+        bone_length = max(edit_bone.length if length is None else length, MINIMUM_BONE_LENGTH)
+        if should_restore_position:
+            edit_bone.head = Vector(armature_data.bones[name].psk.original_head)
+        edit_bone.tail = edit_bone.head + (psk_rotation @ Vector((0.0, 1.0, 0.0))) * bone_length
+        edit_bone.align_roll(psk_rotation @ Vector((0.0, 0.0, 1.0)))
+
+
+def get_selected_bone_names(armature_object: Object) -> list[str]:
+    """Returns the names of the selected bones of the armature (in either edit mode or pose mode)."""
+    armature_data: Armature = armature_object.data  # type: ignore[assignment]
+    if armature_object.mode == 'EDIT':
+        return [x.name for x in armature_data.edit_bones if x.select]
+    # Selection lives on the pose bones when not in edit mode.
+    return [x.name for x in armature_object.pose.bones if x.select]
+
+
+def restore_armature(
+    armature_object: Object,
+    names: Iterable[str],
+    should_restore_position: bool = True,
+    length: float | None = None,
+):
+    """
+    Restores the named bones of an armature object to their original orientation (and, optionally, position).
+    The bones are exported in the same PSK frame as before, so exports are unaffected.
+    """
+    names = list(names)
+    armature_data: Armature = armature_object.data  # type: ignore[assignment]
+
+    view_layer = bpy.context.view_layer
+    assert view_layer
+    previous_active_object = view_layer.objects.active
+    previous_mode = armature_object.mode
+
+    view_layer.objects.active = armature_object
+    if previous_mode != 'EDIT':
+        bpy.ops.object.mode_set(mode='EDIT')
+    try:
+        psk_rotations = capture_psk_rotations(armature_data)
+        restore_edit_bones(armature_data, names, psk_rotations, should_restore_position, length)
+    finally:
+        # The offsets can only be written once the edit bones have been committed to the armature.
+        bpy.ops.object.mode_set(mode='OBJECT')
+
+    store_rotation_offsets(armature_data, psk_rotations, names)
+
+    if previous_mode != 'OBJECT':
+        bpy.ops.object.mode_set(mode=previous_mode)
+    view_layer.objects.active = previous_active_object

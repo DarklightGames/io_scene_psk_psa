@@ -40,6 +40,14 @@ class PSX_PG_bone(PropertyGroup):
         'This is set when the bones are re-oriented, and is used when importing and exporting animations so that they '
         'remain compatible with the original skeleton',
     )
+    original_head: FloatVectorProperty(
+        name='Original Head',
+        size=3,
+        subtype='TRANSLATION',
+        default=(0.0, 0.0, 0.0),
+        description='The position of the head of this bone when it was imported, in armature space.\n\n'
+        'Used to restore the bone to its original position',
+    )
 
 
 mesh_triangle_types_items_dict = {item[0]: item[3] for item in mesh_triangle_types_items}

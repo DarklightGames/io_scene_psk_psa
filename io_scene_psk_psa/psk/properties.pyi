@@ -4,6 +4,7 @@ class PSX_PG_material:
 
 class PSX_PG_bone:
     rotation_offset: tuple[float, float, float, float]
+    original_head: tuple[float, float, float]
 
 class PskImportMixin:
     should_import_vertex_colors: bool

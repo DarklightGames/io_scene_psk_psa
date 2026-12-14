@@ -3,6 +3,8 @@ from math import degrees
 from bpy.types import Panel
 from mathutils import Quaternion
 
+from ..shared.operators import PSK_OT_reorient_bones
+
 
 class PSK_PT_material(Panel):
     bl_label = 'PSK Material'
@@ -51,11 +53,33 @@ class PSK_PT_bone(Panel):
         col = layout.column()
         col.enabled = False
         col.label(text='Euler: ' + ', '.join(f'{degrees(angle):.2f}°' for angle in euler))
+        layout.prop(bone.psk, 'original_head')
+        operator = layout.operator(PSK_OT_reorient_bones.bl_idname, text='Restore Original', icon='LOOP_BACK')
+        operator.scope = 'ACTIVE'
+
+
+class PSK_PT_armature(Panel):
+    bl_label = 'PSK Armature'
+    bl_idname = 'PSK_PT_armature'
+    bl_space_type = 'PROPERTIES'
+    bl_region_type = 'WINDOW'
+    bl_context = 'data'
+    bl_options = {'DEFAULT_CLOSED'}
+
+    @classmethod
+    def poll(cls, context):
+        return context.armature is not None
+
+    def draw(self, context):
+        layout = self.layout
+        assert layout is not None
+        layout.operator(PSK_OT_reorient_bones.bl_idname, text='Restore Original Orientation', icon='LOOP_BACK')
 
 
 _classes = (
     PSK_PT_material,
     PSK_PT_bone,
+    PSK_PT_armature,
 )
 
 from bpy.utils import register_classes_factory
