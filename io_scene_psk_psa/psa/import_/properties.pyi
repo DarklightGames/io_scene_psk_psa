@@ -29,7 +29,7 @@ class PsaImportMixin:
     sequence_use_filter_regex: bool
     should_convert_to_samples: bool
     bone_mapping_is_case_sensitive: bool
-    bone_mapping_should_ignore_trailing_whitespace: bool
+    should_trim_name_whitespace: bool
     fps_source: str
     fps_custom: float
     compression_ratio_source: str

@@ -14,6 +14,7 @@ class PskImportMixin:
     bone_length: float
     should_import_shape_keys: bool
     scale: float
+    should_trim_name_whitespace: bool
     bdk_repository_id: str
 
 def triangle_type_and_bit_flags_to_poly_flags(mesh_triangle_type: str, mesh_triangle_bit_flags: set[str]) -> int: ...

@@ -170,6 +170,19 @@ export_space_items = [
 ]
 
 
+def trim_name_whitespace_property(description: str):
+    """
+    Creates the property that controls whether leading and trailing whitespace is trimmed from names.
+    Each operator supplies its own description, since the kinds of names involved differ (e.g., PSK has no sequences).
+    """
+    return BoolProperty(
+        name='Trim Whitespace',
+        default=True,
+        options=set(),
+        description=description,
+    )
+
+
 class ExportSpaceMixin:
     export_space: EnumProperty(name='Export Space', items=export_space_items, default='WORLD')
 

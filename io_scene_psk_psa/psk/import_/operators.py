@@ -22,6 +22,7 @@ def get_psk_import_options_from_properties(property_group: PskImportMixin):
     options.should_import_materials = property_group.should_import_materials
     options.should_import_shape_keys = property_group.should_import_shape_keys
     options.scale = property_group.scale
+    options.should_trim_name_whitespace = property_group.should_trim_name_whitespace
 
     if property_group.bdk_repository_id:
         options.bdk_repository_id = property_group.bdk_repository_id
@@ -74,6 +75,14 @@ def psk_import_draw(layout: UILayout, props: PskImportMixin):
         col.use_property_split = True
         col.use_property_decorate = False
         col.prop(props, 'scale')
+
+    advanced_header, advanced_panel = layout.panel('advanced_panel_id', default_closed=True)
+    advanced_header.label(text='Advanced')
+    if advanced_panel:
+        col = advanced_panel.column()
+        col.use_property_split = True
+        col.use_property_decorate = False
+        col.prop(props, 'should_trim_name_whitespace')
 
 
 class PSK_OT_import(Operator, ImportHelper, PskImportMixin):

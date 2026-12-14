@@ -7,7 +7,13 @@ from bpy.props import (
 )
 from bpy.types import PropertyGroup
 
-from ...shared.types import ExportSpaceMixin, PsxBoneExportMixin, TransformMixin, TransformSourceMixin
+from ...shared.types import (
+    ExportSpaceMixin,
+    PsxBoneExportMixin,
+    TransformMixin,
+    TransformSourceMixin,
+    trim_name_whitespace_property,
+)
 
 object_eval_state_items = (
     ('EVALUATED', 'Evaluated', 'Use data from fully evaluated object'),
@@ -57,6 +63,7 @@ class PskExportMixin(ExportSpaceMixin, TransformMixin, PsxBoneExportMixin, Trans
         description='Export the VTXNORMS section. The file will be exported as a PSKX file',
         update=_update_extended_data_property,
     )
+    should_trim_name_whitespace: trim_name_whitespace_property('Remove leading and trailing whitespace from bone names')
 
 
 class PSK_PG_export(PropertyGroup, PskExportMixin):

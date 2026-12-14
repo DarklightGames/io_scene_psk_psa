@@ -205,9 +205,14 @@ def is_bdk_addon_loaded() -> bool:
 PSX_NAME_ENCODING = 'latin-1'
 
 
-def decode_psx_name(name: bytes) -> str:
-    """Decodes a name read from a PSK or PSA file."""
-    return name.decode(PSX_NAME_ENCODING)
+def trim_name(name: str, should_trim_whitespace: bool) -> str:
+    """Removes leading and trailing whitespace from the name, if requested."""
+    return name.strip() if should_trim_whitespace else name
+
+
+def decode_psx_name(name: bytes, should_trim_whitespace: bool = False) -> str:
+    """Decodes a name read from a PSK or PSA file, optionally removing leading and trailing whitespace."""
+    return trim_name(name.decode(PSX_NAME_ENCODING), should_trim_whitespace)
 
 
 def encode_psx_name(name: str) -> bytes:
@@ -220,14 +225,52 @@ def encode_psx_name(name: str) -> bytes:
         ) from e
 
 
+def get_psx_names(raw_names: Iterable[bytes], should_trim_whitespace: bool, kind: str) -> list[str]:
+    """
+    Decodes names read from a PSK or PSA file, optionally removing leading and trailing whitespace.
+
+    Raises a RuntimeError if trimming whitespace makes distinct names identical (e.g., 'Spine' and 'Spine ').
+    Names that were already identical in the file are left alone, since trimming isn't what caused the clash.
+    """
+    raw_names = list(raw_names)
+    names = [decode_psx_name(x, should_trim_whitespace) for x in raw_names]
+    if should_trim_whitespace:
+        distinct_raw_names = dict.fromkeys(raw_names)
+        raise_if_duplicate_names(
+            (decode_psx_name(x, should_trim_whitespace) for x in distinct_raw_names), kind, should_trim_whitespace
+        )
+    return names
+
+
+def raise_if_duplicate_names(names: Iterable[str], kind: str, should_trim_whitespace: bool) -> None:
+    """
+    Raises a RuntimeError if any of the names appear more than once.
+
+    :param names: The names to check.
+    :param kind: What the names are of, for the error message (e.g., 'bone' or 'sequence').
+    :param should_trim_whitespace: Whether the names had whitespace trimmed, for the error message.
+    """
+    name_counts = Counter(names)
+    duplicate_names = [name for name, count in name_counts.items() if count > 1]
+    if not duplicate_names:
+        return
+    message = f'{kind.capitalize()} names must be unique. Found duplicate {kind} names: '
+    message += ', '.join(f'"{name}"' for name in duplicate_names)
+    if should_trim_whitespace:
+        message += '.\nIf the names only clash after trimming whitespace, disable "Trim Whitespace" under Advanced.'
+    raise RuntimeError(message)
+
+
 def create_psx_bones_from_blender_bones(
     bones: list[bpy.types.Bone],
     armature_object_matrix_world: Matrix,
+    should_trim_whitespace: bool = False,
 ) -> list[PsxBone]:
     """
     Creates PSX bones from the given Blender bones.
 
     The bones are in world space based on the armature object's world matrix.
+    If `should_trim_whitespace` is True, leading and trailing whitespace is removed from the bone names.
     """
     # Apply the scale of the armature object to the bone location.
     _, _, armature_object_scale = armature_object_matrix_world.decompose()
@@ -235,7 +278,7 @@ def create_psx_bones_from_blender_bones(
     psx_bones: list[PsxBone] = []
     for bone in bones:
         psx_bone = PsxBone()
-        psx_bone.name = encode_psx_name(bone.name)
+        psx_bone.name = encode_psx_name(trim_name(bone.name, should_trim_whitespace))
 
         if bone.parent is not None:
             try:
@@ -272,9 +315,12 @@ def create_psx_bones_from_blender_bones(
 
 
 class PsxBoneResult:
-    def __init__(self, psx_bone: PsxBone, armature_object: Object | None) -> None:
+    def __init__(self, psx_bone: PsxBone, armature_object: Object | None, bone_name: str | None = None) -> None:
         self.psx_bone: PsxBone = psx_bone
         self.armature_object: Object | None = armature_object
+        # The name of the Blender bone. This can differ from the PSX bone's name (e.g., if whitespace was trimmed), so
+        # use this to look up the bone in the armature.
+        self.bone_name: str | None = bone_name
 
 
 class PsxBoneCreateResult:
@@ -392,9 +438,12 @@ def create_psx_bones(
     bone_filter_mode: str = 'ALL',
     bone_collection_indices: list[PsxBoneCollection] | None = None,
     bone_collection_primary_key: str = 'OBJECT',
+    should_trim_whitespace: bool = False,
 ) -> PsxBoneCreateResult:
     """
     Creates a list of PSX bones from the given armature objects and options.
+    If `should_trim_whitespace` is True, leading and trailing whitespace is removed from the PSX bone names. The
+    original Blender bone names remain available through `PsxBoneResult.bone_name`.
     This function will throw a RuntimeError if multiple armature objects are passed in and the export space is not WORLD.
     It will also throw a RuntimeError if the bone names are not unique when compared case-insensitively.
     """
@@ -464,6 +513,7 @@ def create_psx_bones(
         armature_psx_bones = create_psx_bones_from_blender_bones(
             bones=armature_bones,
             armature_object_matrix_world=armature_object.matrix_world,
+            should_trim_whitespace=should_trim_whitespace,
         )
 
         if len(armature_psx_bones) == 0:
@@ -525,7 +575,10 @@ def create_psx_bones(
 
         armature_object_root_bone_indices[armature_object] = len(bones)
 
-        bones.extend(PsxBoneResult(psx_bone, armature_object) for psx_bone in armature_psx_bones)
+        bones.extend(
+            PsxBoneResult(psx_bone, armature_object, bone.name)
+            for psx_bone, bone in zip(armature_psx_bones, armature_bones, strict=True)
+        )
 
     # Check that we have any bones to export at this point. If not, we can skip the rest of the processing.
     if len(bones) == 0:
@@ -561,10 +614,7 @@ def create_psx_bones(
                 # Parent this armature's root bone to the specified bone in the parent.
                 new_parent_index = None
                 for bone_index, bone in enumerate(bones):
-                    if (
-                        bone.psx_bone.name == encode_psx_name(armature_object.parent_bone)
-                        and bone.armature_object == armature_object.parent
-                    ):
+                    if bone.bone_name == armature_object.parent_bone and bone.armature_object == armature_object.parent:
                         new_parent_index = bone_index
                         break
                 if new_parent_index == None:
@@ -585,12 +635,16 @@ def create_psx_bones(
         case 'ARMATURE':
             # The bone is in world-space. We need to convert it to armature (object) space.
             # Get this from matrix_local.
-            root_bone, root_bone_armature_object = bones[0].psx_bone, bones[0].armature_object
+            root_bone, root_bone_armature_object, root_bone_name = (
+                bones[0].psx_bone,
+                bones[0].armature_object,
+                bones[0].bone_name,
+            )
             if root_bone_armature_object is None:
                 raise RuntimeError('Cannot export to Armature space when multiple armatures are being exported.')
 
             armature_data = typing_cast(Armature, root_bone_armature_object.data)
-            matrix_local = armature_data.bones[decode_psx_name(root_bone.name)].matrix_local
+            matrix_local = armature_data.bones[root_bone_name].matrix_local
             location, rotation, _ = matrix_local.decompose()
             root_bone.location = convert_vector_to_vector3(location)
             root_bone.rotation = convert_bpy_quaternion_to_psx_quaternion(rotation)
@@ -606,10 +660,15 @@ def create_psx_bones(
     bone_name_counts = Counter(decode_psx_name(bone.psx_bone.name).upper() for bone in bones)
     for bone_name, count in bone_name_counts.items():
         if count > 1:
-            raise RuntimeError(
+            message = (
                 f'Found {count} bones with the name "{bone_name}". '
                 f'Bone names must be unique when compared case-insensitively.'
             )
+            if should_trim_whitespace:
+                message += (
+                    '\nIf the names only clash after trimming whitespace, disable "Trim Whitespace" under Advanced.'
+                )
+            raise RuntimeError(message)
 
     # Apply the scale to the bone locations.
     for bone in bones:

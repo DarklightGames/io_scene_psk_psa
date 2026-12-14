@@ -31,6 +31,8 @@ class AxisMixin:
 class TransformMixin(AxisMixin):
     scale: float
 
+def trim_name_whitespace_property(description: str) -> bool: ...
+
 class ExportSpaceMixin:
     export_space: str
 

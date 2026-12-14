@@ -1,4 +1,3 @@
-import re
 from collections.abc import Iterable, Sequence
 from typing import cast as typing_cast
 
@@ -10,18 +9,14 @@ from mathutils import Quaternion, Vector
 from psk_psa_py.psa.reader import PsaReader
 from psk_psa_py.shared.data import PsxBone
 
-from ..shared.helpers import decode_psx_name
+from ..shared.helpers import decode_psx_name, get_psx_names, trim_name
 from ..shared.types import PSX_PG_action_export
 from .config import REMOVE_TRACK_LOCATION, REMOVE_TRACK_ROTATION, PsaConfig
 
 
 class BoneMapping:
-    def __init__(self, is_case_sensitive: bool = False, should_ignore_trailing_whitespace: bool = True):
+    def __init__(self, is_case_sensitive: bool = False):
         self.is_case_sensitive = is_case_sensitive
-        # Ancient PSK and PSA exporters would, for some reason, pad the bone names with spaces
-        # instead of just writing null bytes, probably because the programmers were lazy.
-        # By default, we will ignore trailing whitespace when doing comparisons.
-        self.should_ignore_trailing_whitespace = should_ignore_trailing_whitespace
 
 
 class PsaImportOptions:
@@ -42,6 +37,7 @@ class PsaImportOptions:
         should_write_metadata: bool = True,
         should_write_scale_keys: bool = True,
         translation_scale: float = 1.0,
+        should_trim_name_whitespace: bool = True,
     ):
         self.action_name_prefix = action_name_prefix
         self.bone_mapping = bone_mapping
@@ -58,6 +54,10 @@ class PsaImportOptions:
         self.should_write_metadata = should_write_metadata
         self.should_write_scale_keys = should_write_scale_keys
         self.translation_scale = translation_scale
+        # Ancient PSK and PSA exporters would pad names with spaces instead of null bytes. When this is enabled,
+        # leading and trailing whitespace is removed from sequence and bone names, and the armature's bone names are
+        # also trimmed when matching them against the PSA's bone names.
+        self.should_trim_name_whitespace = should_trim_name_whitespace
 
 
 class ImportBone:
@@ -97,29 +97,23 @@ class PsaImportResult:
 
 
 def _get_armature_bone_index_for_psa_bone(
-    psa_bone_name: str, armature_bone_names: list[str], bone_mapping: BoneMapping
+    psa_bone_name: str, armature_bone_names: list[str], bone_mapping: BoneMapping, should_trim_whitespace: bool
 ) -> int | None:
     """
     @param psa_bone_name: The name of the PSA bone.
     @param armature_bone_names: The names of the bones in the armature.
     @param bone_mapping: Bone mapping information.
+    @param should_trim_whitespace: Whether to ignore leading and trailing whitespace when comparing names.
     @return: The index of the armature bone that corresponds to the given PSA bone, or None if no such bone exists.
     """
-    # Use regular expressions for bone name matching.
-    pattern = psa_bone_name
-    flags = 0
 
-    if bone_mapping.should_ignore_trailing_whitespace:
-        psa_bone_name = psa_bone_name.rstrip()
-        pattern += r'\s*'
+    def normalize(name: str) -> str:
+        name = trim_name(name, should_trim_whitespace)
+        return name if bone_mapping.is_case_sensitive else name.casefold()
 
-    if not bone_mapping.is_case_sensitive:
-        flags = re.IGNORECASE
-
-    pattern = re.compile(pattern, flags)
-
+    normalized_psa_bone_name = normalize(psa_bone_name)
     for armature_bone_index, armature_bone_name in enumerate(armature_bone_names):
-        if re.fullmatch(pattern, armature_bone_name):
+        if normalize(armature_bone_name) == normalized_psa_bone_name:
             return armature_bone_index
 
     return None
@@ -224,6 +218,12 @@ def import_psa(
     sequences = [psa_reader.sequences[x] for x in options.sequence_names]
     armature_data = typing_cast(Armature, armature_object.data)
 
+    # Decode the names up-front so that any name clashes are reported before anything is created.
+    sequence_names = get_psx_names((x.name for x in sequences), options.should_trim_name_whitespace, 'sequence')
+    psa_bone_names_from_file = get_psx_names(
+        (x.name for x in psa_reader.bones), options.should_trim_name_whitespace, 'bone'
+    )
+
     # Create an index mapping from bones in the PSA to bones in the target armature.
     psa_to_armature_bone_indices = {}
     armature_to_psa_bone_indices = {}
@@ -231,10 +231,9 @@ def import_psa(
     psa_bone_names = []
     duplicate_mappings = []
 
-    for psa_bone_index, psa_bone in enumerate(psa_reader.bones):
-        psa_bone_name: str = decode_psx_name(psa_bone.name)
+    for psa_bone_index, psa_bone_name in enumerate(psa_bone_names_from_file):
         armature_bone_index = _get_armature_bone_index_for_psa_bone(
-            psa_bone_name, armature_bone_names, options.bone_mapping
+            psa_bone_name, armature_bone_names, options.bone_mapping, options.should_trim_name_whitespace
         )
         if armature_bone_index is not None:
             # Ensure that no other PSA bone has been mapped to this armature bone yet.
@@ -324,15 +323,17 @@ def import_psa(
 
     # Create and populate the data for new sequences.
     actions = []
-    for sequence_index, sequence in enumerate(sequences):
+    for sequence_index, (sequence_key, sequence, sequence_name) in enumerate(
+        zip(options.sequence_names, sequences, sequence_names, strict=True)
+    ):
         # Add the action.
-        sequence_name = decode_psx_name(sequence.name)
         action_name = options.action_name_prefix + sequence_name
 
         # Get the bone track flags for this sequence, or an empty dictionary if none exist.
+        # The config file and the PSA reader identify sequences by their key, which is their untrimmed name.
         sequence_bone_track_flags = dict()
-        if sequence_name in options.psa_config.sequence_bone_flags.keys():
-            sequence_bone_track_flags = options.psa_config.sequence_bone_flags[sequence_name]
+        if sequence_key in options.psa_config.sequence_bone_flags.keys():
+            sequence_bone_track_flags = options.psa_config.sequence_bone_flags[sequence_key]
 
         if options.should_overwrite and action_name in bpy.data.actions:
             action = bpy.data.actions[action_name]
@@ -405,7 +406,7 @@ def import_psa(
                 ]
 
             # Read the sequence data matrix from the PSA.
-            sequence_data_matrix = _read_sequence_data_matrix(psa_reader, sequence_name)
+            sequence_data_matrix = _read_sequence_data_matrix(psa_reader, sequence_key)
 
             if options.translation_scale != 1.0:
                 # Scale the translation data.

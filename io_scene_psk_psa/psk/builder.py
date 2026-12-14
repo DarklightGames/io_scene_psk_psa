@@ -37,6 +37,7 @@ class PskBuildOptions:
         self.forward_axis = 'X'
         self.up_axis = 'Z'
         self.should_export_vertex_normals = False
+        self.should_trim_name_whitespace = True
 
 
 class PskBuildResult:
@@ -358,6 +359,7 @@ def build_psk(context: Context, input_objects: PskInputObjects, options: PskBuil
         scale=options.scale,
         bone_filter_mode=options.bone_filter_mode,
         bone_collection_indices=options.bone_collection_indices,
+        should_trim_whitespace=options.should_trim_name_whitespace,
     )
 
     psk.bones = [bone.psx_bone for bone in psx_bone_create_result.bones]

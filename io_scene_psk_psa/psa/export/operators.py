@@ -31,8 +31,8 @@ from ...shared.helpers import (
 )
 from ...shared.operators import PSK_OT_bone_collection_list_populate, PSK_OT_bone_collection_list_select_all
 from ...shared.types import PSX_PG_action_export
-from ...shared.ui import draw_bone_filter_mode
-from ..builder import PsaBuildOptions, PsaBuildSequence, build_psa
+from ...shared.ui import draw_advanced_panel, draw_bone_filter_mode
+from ..builder import PsaBuildOptions, PsaBuildSequence, build_psa, get_export_sequence_name
 from .properties import (
     PSA_PG_export,
     PsaExportMixin,
@@ -404,6 +404,8 @@ class PSA_OT_export_collection(Operator, ExportHelper, PsaExportMixin):
             flow.prop(transform_source, 'forward_axis')
             flow.prop(transform_source, 'up_axis')
 
+        draw_advanced_panel(layout, self)
+
 
 def draw_sequences_panel(
     layout: UILayout,
@@ -447,6 +449,20 @@ def draw_sequences_panel(
             rows=max(3, min(len(getattr(pg, propname)), 10)),
         )
 
+        # Determine if there is going to be a naming conflict and display an error, if so.
+        # The names are compared as they will be exported (see `build_psa`).
+        selected_items = [x for x in getattr(pg, propname) if x.is_selected]
+        sequence_name_counts = Counter(
+            get_export_sequence_name(
+                x.name, pg.sequence_name_prefix, pg.sequence_name_suffix, pg.should_trim_name_whitespace
+            )
+            for x in selected_items
+        )
+        for sequence_name, count in sequence_name_counts.items():
+            if count > 1:
+                sequences_panel.label(text=f'Duplicate sequence name: {sequence_name}', icon='ERROR')
+                break
+
         name_header, name_panel = sequences_panel.panel('Name', default_closed=False)
         name_header.label(text='Name')
         if name_panel:
@@ -455,15 +471,6 @@ def draw_sequences_panel(
             flow.use_property_decorate = False
             flow.prop(pg, 'sequence_name_prefix', text='Name Prefix')
             flow.prop(pg, 'sequence_name_suffix')
-
-            # Determine if there is going to be a naming conflict and display an error, if so.
-            selected_items = [x for x in pg.action_list if x.is_selected]
-            action_names = [x.name for x in selected_items]
-            action_name_counts = Counter(action_names)
-            for action_name, count in action_name_counts.items():
-                if count > 1:
-                    layout.label(text=f'Duplicate action: {action_name}', icon='ERROR')
-                    break
 
         # Group
         group_header, group_panel = sequences_panel.panel('Group', default_closed=True)
@@ -631,6 +638,7 @@ def create_psa_export_options(
     options.forward_axis = pg.forward_axis
     options.up_axis = pg.up_axis
     options.sequence_source = pg.sequence_source
+    options.should_trim_name_whitespace = pg.should_trim_name_whitespace
 
     return options
 
@@ -694,7 +702,7 @@ class PSA_OT_export(Operator, ExportHelper):
                 )
 
         # TRANSFORM
-        transform_header, transform_panel = layout.panel('Advanced', default_closed=False)
+        transform_header, transform_panel = layout.panel('Transform', default_closed=False)
         transform_header.label(text='Transform', icon='DRIVER_TRANSFORM')
 
         if transform_panel:
@@ -705,6 +713,8 @@ class PSA_OT_export(Operator, ExportHelper):
             flow.prop(pg, 'scale')
             flow.prop(pg, 'forward_axis')
             flow.prop(pg, 'up_axis')
+
+        draw_advanced_panel(layout, pg)
 
     @classmethod
     def _check_context(cls, context):
