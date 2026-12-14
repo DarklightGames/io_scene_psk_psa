@@ -559,3 +559,18 @@ def test_bones_without_an_original_rotation_are_used_as_is():
     # There is nothing to restore it to.
     _select_bones(armature_object, {'New'})
     assert bpy.ops.psk.reorient_bones(scope='SELECTED') == {'CANCELLED'}
+
+
+def test_psa_import_warns_about_moved_bones():
+    armature_object = import_armature('ALIGN_TO_CHILDREN')
+    assert not any('moved' in warning for warning in import_sequences_and_get_warnings(armature_object))
+
+    leaf_name = next(x.name for x in armature_object.data.bones if len(x.children) == 0)
+    _move_head(armature_object, leaf_name, Vector((1.0, 2.0, 3.0)))
+    warnings = import_sequences_and_get_warnings(armature_object)
+    assert any('moved' in warning and leaf_name in warning for warning in warnings)
+
+    # Restoring the position gets rid of the warning.
+    _select_bones(armature_object, {leaf_name})
+    assert bpy.ops.psk.reorient_bones(scope='SELECTED') == {'FINISHED'}
+    assert not any('moved' in warning for warning in import_sequences_and_get_warnings(armature_object))

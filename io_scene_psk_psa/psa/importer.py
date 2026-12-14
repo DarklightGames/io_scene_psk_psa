@@ -9,7 +9,7 @@ from mathutils import Quaternion, Vector
 from psk_psa_py.psa.reader import PsaReader
 from psk_psa_py.shared.data import PsxBone
 
-from ..shared.bone_orientation import get_psx_bone_matrix_local, get_rotation_offset
+from ..shared.bone_orientation import get_psx_bone_matrix_local, get_rotation_offset, is_head_displaced
 from ..shared.helpers import decode_psx_name, get_psx_names, trim_name
 from ..shared.types import PSX_PG_action_export
 from .config import REMOVE_TRACK_LOCATION, REMOVE_TRACK_ROTATION, PsaConfig
@@ -340,6 +340,17 @@ def import_psa(
 
         import_bone.post_rotation = import_bone.original_rotation.conjugated()
         import_bone.rotation_offset = get_rotation_offset(armature_bone)
+
+    # The keys of a PSA are relative to the original (imported) positions of the bones.
+    displaced_bone_names = [
+        x.armature_bone.name for x in import_bones if x is not None and is_head_displaced(x.armature_bone)
+    ]
+    if len(displaced_bone_names) > 0:
+        result.warnings.append(
+            f'{len(displaced_bone_names)} bone(s) have been moved since they were imported, so the animations will not '
+            'deform the mesh correctly. Use `Restore Original Orientation` with `Restore Position` on these bones '
+            '(or move them back) before importing the animations:\n' + str(displaced_bone_names)
+        )
 
     # Warn about bones with missing parents.
     if len(bones_with_missing_parents) > 0:

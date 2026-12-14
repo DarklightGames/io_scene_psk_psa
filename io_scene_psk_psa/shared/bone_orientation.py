@@ -84,6 +84,18 @@ def get_original_rotation(bone: Bone) -> Quaternion | None:
     return rotation.normalized()
 
 
+# A bone whose head is further than this from where it was imported is considered to have been moved.
+DISPLACED_HEAD_DISTANCE = 1e-3
+
+
+def is_head_displaced(bone: Bone) -> bool:
+    """Returns True if the head of the bone has been moved since it was imported."""
+    if get_original_rotation(bone) is None:
+        # Nothing was recorded for this bone (e.g., it was added later).
+        return False
+    return (bone.head_local - Vector(bone.psk.original_head)).length > DISPLACED_HEAD_DISTANCE
+
+
 def get_rotation_offset(bone: Bone) -> Quaternion:
     """Returns the rotation that takes the bone's Blender frame to its PSK frame."""
     original_rotation = get_original_rotation(bone)
