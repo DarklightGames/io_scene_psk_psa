@@ -150,7 +150,11 @@ class PSA_OT_import_drag_and_drop(Operator, PsaImportMixin):
 
             sequences_count += len(sequence_names)
 
-            result = _import_psa(context, options, psa_path, context.view_layer.objects.active)
+            try:
+                result = _import_psa(context, options, psa_path, context.view_layer.objects.active)
+            except RuntimeError as e:
+                self.report({'ERROR'}, f'Failed to import "{psa_path}": {e}')
+                return {'CANCELLED'}
             warnings.extend(result.warnings)
 
         if len(warnings) > 0:
@@ -265,7 +269,11 @@ class PSA_OT_import_all(Operator, PsaImportMixin):
 
         assert context.view_layer
         assert context.view_layer.objects.active
-        result = _import_psa(context, options, self.filepath, context.view_layer.objects.active)
+        try:
+            result = _import_psa(context, options, self.filepath, context.view_layer.objects.active)
+        except RuntimeError as e:
+            self.report({'ERROR'}, f'Failed to import "{self.filepath}": {e}')
+            return {'CANCELLED'}
 
         if len(result.warnings) > 0:
             message = f'Imported {len(options.sequence_names)} action(s) with {len(result.warnings)} warning(s)\n'
@@ -311,7 +319,11 @@ class PSA_OT_import(Operator, ImportHelper, PsaImportMixin):
             self.report({'ERROR_INVALID_CONTEXT'}, 'No sequences selected')
             return {'CANCELLED'}
 
-        result = _import_psa(context, options, self.filepath, context.view_layer.objects.active)
+        try:
+            result = _import_psa(context, options, self.filepath, context.view_layer.objects.active)
+        except RuntimeError as e:
+            self.report({'ERROR'}, f'Failed to import "{self.filepath}": {e}')
+            return {'CANCELLED'}
 
         if len(result.warnings) > 0:
             message = f'Imported {len(options.sequence_names)} action(s) with {len(result.warnings)} warning(s)\n'

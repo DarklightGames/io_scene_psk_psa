@@ -107,7 +107,11 @@ class PSK_OT_import(Operator, ImportHelper, PskImportMixin):
 
         name = os.path.splitext(os.path.basename(self.filepath))[0]
         options = get_psk_import_options_from_properties(self)
-        result = import_psk(psk, context, name, options)
+        try:
+            result = import_psk(psk, context, name, options)
+        except RuntimeError as e:
+            self.report({'ERROR'}, f'Failed to import "{self.filepath}": {e}')
+            return {'CANCELLED'}
 
         if len(result.warnings):
             message = f'PSK imported as "{result.root_object.name}" with {len(result.warnings)} warning(s)\n'
@@ -161,7 +165,11 @@ class PSK_OT_import_drag_and_drop(Operator, PskImportMixin):
                 return {'CANCELLED'}
 
             name = os.path.splitext(file.name)[0]
-            result = import_psk(psk, context, name, options)
+            try:
+                result = import_psk(psk, context, name, options)
+            except RuntimeError as e:
+                self.report({'ERROR'}, f'Failed to import "{filepath}": {e}')
+                return {'CANCELLED'}
             if result.warnings:
                 warning_count += len(result.warnings)
 
