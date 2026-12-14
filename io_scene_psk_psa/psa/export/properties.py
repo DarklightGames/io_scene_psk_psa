@@ -116,14 +116,24 @@ def nla_track_update_cb(self: 'PSA_PG_export', context: Context) -> None:
                 strip.frame_end = frame_end
 
 
-def get_animation_data(pg: 'PSA_PG_export', context: Context) -> AnimData | None:
-    animation_data_object = context.object
+def get_primary_armature_object(pg: 'PsaExportMixin') -> Object | None:
+    """
+    Get the primary armature object (if any).
+
+    This is a free function rather than a Python property on the mixin, because the mixin's Python attributes are not
+    available when `pg` is an operator's properties (e.g., the collection exporter's operator).
+    """
+    name = pg.primary_armature_name
+    return bpy.data.objects.get(name) if name else None
+
+
+def get_animation_data(pg: 'PsaExportMixin', context: Context) -> AnimData | None:
+    animation_data_object = get_primary_armature_object(pg) or context.object
     return animation_data_object.animation_data if animation_data_object else None
 
 
-def nla_track_search_cb(self, context: Context, edit_text: str):
-    pg = context.scene.psa_export
-    animation_data = get_animation_data(pg, context)
+def nla_track_search_cb(self: 'PsaExportMixin', context: Context, edit_text: str):
+    animation_data = get_animation_data(self, context)
     if animation_data is not None:
         for index, nla_track in enumerate(animation_data.nla_tracks):
             yield f'{index} - {nla_track.name}'
@@ -132,6 +142,25 @@ def nla_track_search_cb(self, context: Context, edit_text: str):
 def animation_data_override_update_cb(self: 'PSA_PG_export', context: Context):
     # Reset NLA track selection
     self.nla_track = ''
+
+
+def primary_armature_search_cb(self: 'PsaExportMixin', context: Context, edit_text: str):
+    for item in self.primary_armature_list:
+        yield item.name
+
+
+def primary_armature_update_cb(self: 'PsaExportMixin', context: Context):
+    # The NLA track selection belonged to the previous armature, so reset it.
+    self.nla_track = ''
+
+    # Imported here to avoid a circular import (the operators module imports this module).
+    from .operators import on_primary_armature_changed
+
+    on_primary_armature_changed(context, self)
+
+
+class PSA_PG_export_primary_armature(PropertyGroup):
+    pass
 
 
 sequence_source_items = (
@@ -219,6 +248,14 @@ class PsaExportMixin(PropertyGroup, TransformMixin, ExportSpaceMixin, PsxBoneExp
         name='NLA Track', options=set(), description='', search=nla_track_search_cb, update=nla_track_update_cb
     )
     nla_track_index: IntProperty(name='NLA Track Index', default=-1)
+    primary_armature_list: CollectionProperty(type=PSA_PG_export_primary_armature, options={'HIDDEN'})
+    primary_armature_name: StringProperty(
+        name='Armature',
+        options=set(),
+        description='The armature whose animation data is used to determine the sequences.\n\nWhen the Export Space is Armature, the animation is exported in the object space of this armature',
+        search=primary_armature_search_cb,
+        update=primary_armature_update_cb,
+    )
     fps_source: EnumProperty(
         name='FPS Source',
         options=set(),
@@ -333,6 +370,7 @@ def filter_sequences(pg: PsaExportMixin, sequences: Sequence[PsaExportSequenceMi
 
 _classes = (
     PSA_PG_export_sequence,
+    PSA_PG_export_primary_armature,
     PSA_PG_export,
 )
 

@@ -165,7 +165,11 @@ class TransformMixin(AxisMixin):
 
 export_space_items = [
     ('WORLD', 'World', 'Export in world space'),
-    ('ARMATURE', 'Armature', 'Export the local space of the armature object'),
+    (
+        'ARMATURE',
+        'Armature',
+        'Export in the object space of the armature.\n\nWhen exporting animations, this is the selected Armature. Otherwise, it is the root armature',
+    ),
     ('ROOT', 'Root', 'Export in the space of the root bone'),
 ]
 

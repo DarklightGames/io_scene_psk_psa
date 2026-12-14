@@ -38,6 +38,7 @@ from .properties import (
     PsaExportMixin,
     PsaExportSequenceMixin,
     filter_sequences,
+    get_primary_armature_object,
     get_sequences_from_name_and_frame_range,
 )
 from .ui import PSA_UL_export_sequences
@@ -84,6 +85,48 @@ def is_action_for_object(obj: Object, action: Action):
     return False
 
 
+# Set while the sequence lists are being updated, so that assigning `primary_armature_name` does not trigger a
+# nested reload from its update callback.
+_is_updating_sequences = False
+
+
+def on_primary_armature_changed(context: Context, pg: PsaExportMixin):
+    """Called when `primary_armature_name` changes. Reloads the sequence lists for the new primary armature."""
+    if _is_updating_sequences:
+        return
+    candidate_names = [x.name for x in pg.primary_armature_list]
+    if pg.primary_armature_name not in candidate_names:
+        return
+    armature_objects = [bpy.data.objects[name] for name in candidate_names if name in bpy.data.objects]
+    reload_sequences(context, armature_objects, pg)
+
+
+def populate_primary_armature_list(pg: PsaExportMixin, armature_objects: Sequence[Object]):
+    """
+    Populate the list of armatures that can be chosen as the primary armature.
+    If the current choice is no longer valid, the first armature is chosen.
+    """
+    pg.primary_armature_list.clear()
+    for armature_object in armature_objects:
+        item = pg.primary_armature_list.add()
+        item.name = armature_object.name
+
+    armature_object_names = [x.name for x in armature_objects]
+    if pg.primary_armature_name not in armature_object_names:
+        pg.primary_armature_name = armature_object_names[0] if armature_object_names else ''
+
+
+def get_primary_armature(pg: PsaExportMixin, armature_objects: Sequence[Object]) -> Object:
+    """Get the primary armature, ensuring that it is one of the armature objects being exported."""
+    name = pg.primary_armature_name
+    if not name:
+        raise RuntimeError('No armature was chosen')
+    for armature_object in armature_objects:
+        if armature_object.name == name:
+            return armature_object
+    raise RuntimeError(f'The primary armature "{name}" is not one of the armatures being exported')
+
+
 def update_actions_and_timeline_markers(context: Context, armature_objects: Sequence[Object], pg: PsaExportMixin):
     assert context.scene is not None
 
@@ -95,11 +138,14 @@ def update_actions_and_timeline_markers(context: Context, armature_objects: Sequ
     # TODO: this is cleared in the callback, although this should probably be changed.
     # pg.nla_strip_list.clear()
 
-    assert len(armature_objects) >= 0, 'Must have at least one armature object'
+    global _is_updating_sequences
+    _is_updating_sequences = True
+    try:
+        populate_primary_armature_list(pg, armature_objects)
+    finally:
+        _is_updating_sequences = False
 
-    # TODO: for now, use the first armature object's animation data.
-    # animation_data_object = get_animation_data_object(context, pg)
-    armature_object = armature_objects[0]
+    armature_object = get_primary_armature_object(pg)
     animation_data = armature_object.animation_data if armature_object else None
 
     if animation_data is None:
@@ -107,7 +153,7 @@ def update_actions_and_timeline_markers(context: Context, armature_objects: Sequ
 
     # Populate actions list.
     for action in bpy.data.actions:
-        if not any(map(lambda armature_object: is_action_for_object(armature_object, action), armature_objects)):
+        if not any(is_action_for_object(armature_object, action) for armature_object in armature_objects):
             # This action is not applicable to any of the selected armatures.
             continue
 
@@ -166,6 +212,25 @@ def update_actions_and_timeline_markers(context: Context, armature_objects: Sequ
             item.frame_start = frame_start
             item.frame_end = frame_end
             item.is_selected = True
+
+
+def reload_sequences(context: Context, armature_objects: Sequence[Object], pg: PsaExportMixin):
+    """Repopulate the sequence lists, preserving the selection state of sequences that are still present."""
+
+    def store_is_selected(sequences: Iterable[PsaExportSequenceMixin]) -> dict[int, bool]:
+        return {hash(x): x.is_selected for x in sequences}
+
+    def restore_is_selected(sequences: Iterable[PsaExportSequenceMixin], is_selected_map: dict[int, bool]):
+        for sequence in sequences:
+            sequence.is_selected = is_selected_map.get(hash(sequence), False)
+
+    sequence_lists = (pg.action_list, pg.marker_list, pg.nla_strip_list, pg.active_action_list)
+    is_selected_maps = [store_is_selected(x) for x in sequence_lists]
+
+    update_actions_and_timeline_markers(context, armature_objects, pg)
+
+    for sequence_list, is_selected_map in zip(sequence_lists, is_selected_maps):
+        restore_is_selected(sequence_list, is_selected_map)
 
 
 def get_sequence_fps(context: Context, fps_source: str, fps_custom: float, actions: Iterable[Action]) -> float:
@@ -317,7 +382,11 @@ class PSA_OT_export_collection(Operator, ExportHelper, PsaExportMixin):
             self.report({'ERROR_INVALID_CONTEXT'}, str(e))
             return {'CANCELLED'}
 
-        options = create_psa_export_options(context, import_objects.armature_objects, self)
+        try:
+            options = create_psa_export_options(context, import_objects.armature_objects, self)
+        except RuntimeError as e:
+            self.report({'ERROR_INVALID_CONTEXT'}, str(e))
+            return {'CANCELLED'}
 
         if len(options.sequences) == 0:
             self.report({'ERROR'}, 'No sequences were selected for export')
@@ -342,6 +411,8 @@ class PSA_OT_export_collection(Operator, ExportHelper, PsaExportMixin):
         flow = layout.grid_flow(row_major=True)
         flow.use_property_split = True
         flow.use_property_decorate = False
+
+        draw_primary_armature(layout, self, PSA_OT_export_collection_populate_sequences.bl_idname)
 
         # Sequences
         draw_sequences_panel(
@@ -407,6 +478,15 @@ class PSA_OT_export_collection(Operator, ExportHelper, PsaExportMixin):
         draw_advanced_panel(layout, self)
 
 
+def draw_primary_armature(layout: UILayout, pg: PsaExportMixin, refresh_operator_idname: str | None = None):
+    if refresh_operator_idname is not None:
+        layout.operator(refresh_operator_idname, text='Refresh', icon='FILE_REFRESH')
+    flow = layout.grid_flow()
+    flow.use_property_split = True
+    flow.use_property_decorate = False
+    flow.prop_search(pg, 'primary_armature_name', pg, 'primary_armature_list', text='Armature', icon='ARMATURE_DATA')
+
+
 def draw_sequences_panel(
     layout: UILayout,
     pg: PsaExportMixin,
@@ -417,10 +497,6 @@ def draw_sequences_panel(
     sequences_header.label(text='Sequences', icon='ACTION')
 
     if sequences_panel:
-        sequences_panel.operator(
-            PSA_OT_export_collection_populate_sequences.bl_idname, text='Refresh', icon='FILE_REFRESH'
-        )
-
         flow = sequences_panel.grid_flow()
         flow.use_property_split = True
         flow.use_property_decorate = False
@@ -513,11 +589,9 @@ def create_psa_export_options(
     if len(armature_objects) == 0:
         raise RuntimeError('No armatures')
 
-    animation_data = armature_objects[0].animation_data
+    primary_armature = get_primary_armature(pg, armature_objects)
+    animation_data = primary_armature.animation_data
     export_sequences: list[PsaBuildSequence] = []
-
-    # TODO: this needs to be changed so that we iterate over all of the armature objects?
-    # do we need to check for primary key? (data vs. object?)
 
     def get_export_sequence_group(group_source: str, group_custom: str | None, action: Action | None) -> str | None:
         match group_source:
@@ -538,7 +612,7 @@ def create_psa_export_options(
                     continue
                 if len(action_item.action.layers) == 0:
                     continue
-                export_sequence = PsaBuildSequence(context.active_object, animation_data)
+                export_sequence = PsaBuildSequence(primary_armature, animation_data)
                 export_sequence.name = action_item.name
                 export_sequence.group = get_export_sequence_group(pg.group_source, pg.group_custom, action_item.action)
                 export_sequence.nla_state.action = action_item.action
@@ -558,7 +632,7 @@ def create_psa_export_options(
                 ):
                     if nla_strip.action:
                         nla_strips_actions.append(nla_strip.action)
-                export_sequence = PsaBuildSequence(context.active_object, animation_data)
+                export_sequence = PsaBuildSequence(primary_armature, animation_data)
                 export_sequence.name = marker_item.name
                 export_sequence.group = get_export_sequence_group(
                     pg.group_source, pg.group_custom, next(iter(nla_strips_actions), None)
@@ -574,7 +648,7 @@ def create_psa_export_options(
             for nla_strip_item in filter(lambda x: x.is_selected, pg.nla_strip_list):
                 if nla_strip_item.action is None:
                     continue
-                export_sequence = PsaBuildSequence(context.active_object, animation_data)
+                export_sequence = PsaBuildSequence(primary_armature, animation_data)
                 export_sequence.name = nla_strip_item.name
                 export_sequence.group = get_export_sequence_group(
                     pg.group_source, pg.group_custom, nla_strip_item.action
@@ -611,6 +685,7 @@ def create_psa_export_options(
 
     options = PsaBuildOptions()
     options.armature_objects = list(armature_objects)
+    options.primary_armature_object = primary_armature
     options.animation_data = animation_data
     options.sequences = export_sequences
     options.bone_filter_mode = pg.bone_filter_mode
@@ -671,6 +746,8 @@ class PSA_OT_export(Operator, ExportHelper):
         layout = self.layout
         assert layout
         pg = typing_cast(PSA_PG_export, context.scene.psa_export)
+
+        draw_primary_armature(layout, pg)
 
         # SEQUENCES
         draw_sequences_panel(
@@ -740,6 +817,12 @@ class PSA_OT_export(Operator, ExportHelper):
 
         self.armature_objects = [x for x in context.view_layer.objects.selected if x.type == 'ARMATURE']
 
+        # Put the active object first so that it is the default primary armature.
+        active_object = context.view_layer.objects.active
+        if active_object in self.armature_objects:
+            self.armature_objects.remove(active_object)
+            self.armature_objects.insert(0, active_object)
+
         for armature_object in self.armature_objects:
             # This is required otherwise the action list will be empty if the armature has never had its animation
             # data created before (i.e. if no action was ever assigned to it).
@@ -761,7 +844,11 @@ class PSA_OT_export(Operator, ExportHelper):
 
     def execute(self, context):
         pg = typing_cast(PSA_PG_export, context.scene.psa_export)
-        options = create_psa_export_options(context, self.armature_objects, pg)
+        try:
+            options = create_psa_export_options(context, self.armature_objects, pg)
+        except RuntimeError as e:
+            self.report({'ERROR_INVALID_CONTEXT'}, str(e))
+            return {'CANCELLED'}
 
         if len(options.sequences) == 0:
             self.report({'ERROR'}, 'No sequences were selected for export')
@@ -909,8 +996,8 @@ class PSA_OT_export_bone_collections_deselect_all(Operator):
 
 class PSA_OT_export_collection_populate_sequences(Operator):
     bl_idname = 'psa.export_collection_populate_sequences'
-    bl_label = 'Populate Sequences'
-    bl_description = 'Populate the sequences list based on the armatures in the collection'
+    bl_label = 'Refresh'
+    bl_description = 'Refresh the armature and sequence lists based on the armatures in the collection'
     bl_options = {'INTERNAL'}
 
     def execute(self, context: Context):
@@ -928,27 +1015,7 @@ class PSA_OT_export_collection_populate_sequences(Operator):
             self.report({'ERROR_INVALID_CONTEXT'}, str(e))
             return {'CANCELLED'}
 
-        # Keep track of what sequences were selected, then restore the selected status after we have updated the lists.
-        def store_is_selected_for_sequence_list(sequences: Iterable[PsaExportSequenceMixin]) -> dict[int, bool]:
-            return {hash(x): x.is_selected for x in sequences}
-
-        def restore_is_selected_for_sequence_list(
-            sequence_list: Iterable[PsaExportSequenceMixin], is_selected_map: dict[int, bool]
-        ):
-            for sequence in sequence_list:
-                sequence.is_selected = is_selected_map.get(hash(sequence), False)
-
-        action_list_is_selected = store_is_selected_for_sequence_list(export_operator.action_list)
-        markers_list_is_selected = store_is_selected_for_sequence_list(export_operator.marker_list)
-        nla_strip_list_is_selected = store_is_selected_for_sequence_list(export_operator.nla_strip_list)
-        active_action_list_is_selected = store_is_selected_for_sequence_list(export_operator.active_action_list)
-
-        update_actions_and_timeline_markers(context, input_objects.armature_objects, export_operator)
-
-        restore_is_selected_for_sequence_list(export_operator.action_list, action_list_is_selected)
-        restore_is_selected_for_sequence_list(export_operator.marker_list, markers_list_is_selected)
-        restore_is_selected_for_sequence_list(export_operator.nla_strip_list, nla_strip_list_is_selected)
-        restore_is_selected_for_sequence_list(export_operator.active_action_list, active_action_list_is_selected)
+        reload_sequences(context, input_objects.armature_objects, export_operator)
 
         return {'FINISHED'}
 
