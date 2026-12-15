@@ -109,14 +109,14 @@ def get_rotation_offset(bone: Bone) -> Quaternion:
     return offset
 
 
-def _is_identity(rotation: Quaternion) -> bool:
+def is_identity_rotation(rotation: Quaternion) -> bool:
     return 1.0 - abs(rotation.w) < _IDENTITY_EPSILON
 
 
 def _apply_offset(matrix: Matrix, bone: Bone) -> Matrix:
     """Returns the matrix with the frame of the bone swapped for its PSK frame."""
     offset = get_rotation_offset(bone)
-    if _is_identity(offset):
+    if is_identity_rotation(offset):
         return matrix.copy()
     return matrix @ offset.to_matrix().to_4x4()
 

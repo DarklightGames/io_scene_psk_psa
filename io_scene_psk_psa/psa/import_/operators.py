@@ -9,7 +9,7 @@ from psk_psa_py.psa.reader import PsaReader
 
 from ..config import read_psa_config
 from ...shared.helpers import decode_psx_name
-from ..importer import BoneMapping, PsaImportOptions, import_psa
+from ..importer import BoneMapping, PsaImportOptions, PsaImportResult, import_psa
 from .properties import PsaImportMixin, get_visible_sequences
 
 
@@ -144,17 +144,17 @@ class PSA_OT_import_drag_and_drop(Operator, PsaImportMixin):
 
         for file in self.files:
             psa_path = str(os.path.join(self.directory, file.name))
-            psa_reader = PsaReader.from_path(psa_path)
-            sequence_names = list(psa_reader.sequences.keys())
-            options = psa_import_options_from_property_group(self, sequence_names)
+            with PsaReader.from_path(psa_path) as psa_reader:
+                sequence_names = list(psa_reader.sequences.keys())
+                options = psa_import_options_from_property_group(self, sequence_names)
 
-            sequences_count += len(sequence_names)
+                sequences_count += len(sequence_names)
 
-            try:
-                result = _import_psa(context, options, psa_path, context.view_layer.objects.active)
-            except RuntimeError as e:
-                self.report({'ERROR'}, f'Failed to import "{psa_path}": {e}')
-                return {'CANCELLED'}
+                try:
+                    result = _import_psa(context, options, psa_reader, psa_path, context.view_layer.objects.active)
+                except RuntimeError as e:
+                    self.report({'ERROR'}, f'Failed to import "{psa_path}": {e}')
+                    return {'CANCELLED'}
             warnings.extend(result.warnings)
 
         if len(warnings) > 0:
@@ -206,7 +206,9 @@ def psa_import_options_from_property_group(pg: PsaImportMixin, sequence_names: I
     return options
 
 
-def _import_psa(context, options: PsaImportOptions, filepath: str, armature_object: Object):
+def _import_psa(
+    context, options: PsaImportOptions, psa_reader: PsaReader, filepath: str, armature_object: Object
+) -> PsaImportResult:
     warnings = []
 
     if options.should_use_config_file:
@@ -217,8 +219,6 @@ def _import_psa(context, options: PsaImportOptions, filepath: str, armature_obje
                 options.psa_config = read_psa_config(options.sequence_names, str(config_path))
             except Exception as e:
                 warnings.append(f'Failed to read PSA config file: {e}')
-
-    psa_reader = PsaReader.from_path(filepath)
 
     result = import_psa(context, psa_reader, armature_object, options)
     result.warnings.extend(warnings)
@@ -245,17 +245,12 @@ class PSA_OT_import_all(Operator, PsaImportMixin):
         return psa_import_poll(cls, context)
 
     def execute(self, context):
-        sequence_names = []
-        with PsaReader.from_path(self.filepath) as psa_reader:
-            sequence_names.extend(psa_reader.sequences.keys())
-
         options = PsaImportOptions(
             action_name_prefix=self.action_name_prefix,
             bone_mapping=BoneMapping(is_case_sensitive=self.bone_mapping_is_case_sensitive),
             should_trim_name_whitespace=self.should_trim_name_whitespace,
             fps_custom=self.fps_custom,
             fps_source=self.fps_source,
-            sequence_names=sequence_names,
             should_convert_to_samples=self.should_convert_to_samples,
             should_overwrite=self.should_overwrite,
             should_stash=self.should_stash,
@@ -270,7 +265,9 @@ class PSA_OT_import_all(Operator, PsaImportMixin):
         assert context.view_layer
         assert context.view_layer.objects.active
         try:
-            result = _import_psa(context, options, self.filepath, context.view_layer.objects.active)
+            with PsaReader.from_path(self.filepath) as psa_reader:
+                options.sequence_names = list(psa_reader.sequences.keys())
+                result = _import_psa(context, options, psa_reader, self.filepath, context.view_layer.objects.active)
         except RuntimeError as e:
             self.report({'ERROR'}, f'Failed to import "{self.filepath}": {e}')
             return {'CANCELLED'}
@@ -320,7 +317,8 @@ class PSA_OT_import(Operator, ImportHelper, PsaImportMixin):
             return {'CANCELLED'}
 
         try:
-            result = _import_psa(context, options, self.filepath, context.view_layer.objects.active)
+            with PsaReader.from_path(self.filepath) as psa_reader:
+                result = _import_psa(context, options, psa_reader, self.filepath, context.view_layer.objects.active)
         except RuntimeError as e:
             self.report({'ERROR'}, f'Failed to import "{self.filepath}": {e}')
             return {'CANCELLED'}

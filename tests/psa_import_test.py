@@ -1,4 +1,5 @@
 import bpy
+import numpy as np
 import pytest
 from psk_psa_py.psa.reader import read_psa
 
@@ -92,3 +93,19 @@ def test_psa_import_resampling():
     assert bpy.ops.psa.import_all(filepath=BROADSWORD_PSA_FILEPATH, fps_source='SCENE') == {'FINISHED'}, (
         'PSA import failed'
     )
+
+
+def test_resample_sequence_data_matrix_interpolates_scale():
+    from io_scene_psk_psa.psa.importer import _resample_sequence_data_matrix
+
+    # Two frames of one bone, laid out as Qw, Qx, Qy, Qz, Lx, Ly, Lz, Sx, Sy, Sz.
+    sequence_data_matrix = np.array(
+        [
+            [[1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0]],
+            [[1.0, 0.0, 0.0, 0.0, 10.0, 20.0, 30.0, 3.0, 5.0, 7.0]],
+        ]
+    )
+    resampled = _resample_sequence_data_matrix(sequence_data_matrix, frame_step=0.5)
+    assert resampled.shape == (3, 1, 10)
+    np.testing.assert_allclose(resampled[1, 0, 4:7], (5.0, 10.0, 15.0))
+    np.testing.assert_allclose(resampled[1, 0, 7:], (2.0, 3.0, 4.0))

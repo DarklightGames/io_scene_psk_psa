@@ -9,7 +9,12 @@ from mathutils import Quaternion, Vector
 from psk_psa_py.psa.reader import PsaReader
 from psk_psa_py.shared.data import PsxBone
 
-from ..shared.bone_orientation import get_psx_relative_matrix_local, get_rotation_offset, is_head_displaced
+from ..shared.bone_orientation import (
+    get_psx_relative_matrix_local,
+    get_rotation_offset,
+    is_head_displaced,
+    is_identity_rotation,
+)
 from ..shared.helpers import decode_psx_name, get_psx_names, trim_name
 from ..shared.types import PSX_PG_action_export
 from .config import REMOVE_TRACK_LOCATION, REMOVE_TRACK_ROTATION, PsaConfig
@@ -101,7 +106,7 @@ def _calculate_fcurve_data(import_bone: ImportBone, key_data: Sequence[float]):
     location.rotate(import_bone.post_rotation.conjugated())
     scale = Vector(key_data[7:10])
     offset = import_bone.rotation_offset
-    if abs(offset.w) < 1.0:
+    if not is_identity_rotation(offset):
         # The values so far are relative to the PSK frame of the bone. Convert them to the bone's frame in Blender.
         rotation = offset @ rotation @ offset.conjugated()
         location.rotate(offset)
@@ -187,7 +192,7 @@ def _resample_sequence_data_matrix(sequence_data_matrix: np.ndarray, frame_step:
                 q = Quaternion(source_frame_1_data[:4]).slerp(Quaternion(source_frame_2_data[:4]), factor)
                 q.normalize()
                 l = Vector(source_frame_1_data[4:7]).lerp(Vector(source_frame_2_data[4:7]), factor)
-                s = Vector(source_frame_1_data[7:]).lerp(Vector(source_frame_2_data[4:7]), factor)
+                s = Vector(source_frame_1_data[7:]).lerp(Vector(source_frame_2_data[7:]), factor)
                 resampled_sequence_data_matrix[sample_frame_index, bone_index, :] = (
                     q.w,
                     q.x,
