@@ -48,9 +48,7 @@ class PSK_PT_bone(Panel):
         col.enabled = False
         col.prop(bone.psk, 'original_rotation')
         col.prop(bone.psk, 'original_head')
-        operator = layout.operator(
-            PSK_OT_restore_original_transform.bl_idname, text='Restore Original', icon='LOOP_BACK'
-        )
+        operator = layout.operator(PSK_OT_restore_original_transform.bl_idname, icon='LOOP_BACK')
         operator.scope = 'ACTIVE'
 
 
