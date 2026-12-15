@@ -9,7 +9,7 @@ from mathutils import Quaternion, Vector
 from psk_psa_py.psa.reader import PsaReader
 from psk_psa_py.shared.data import PsxBone
 
-from ..shared.bone_orientation import get_psx_bone_matrix_local, get_rotation_offset, is_head_displaced
+from ..shared.bone_orientation import get_psx_relative_matrix_local, get_rotation_offset, is_head_displaced
 from ..shared.helpers import decode_psx_name, get_psx_names, trim_name
 from ..shared.types import PSX_PG_action_export
 from .config import REMOVE_TRACK_LOCATION, REMOVE_TRACK_ROTATION, PsaConfig
@@ -320,23 +320,10 @@ def import_psa(
             else:
                 # Add a warning if the parent bone is not in the PSA.
                 bones_with_missing_parents.append(armature_bone)
-        # Calculate the original location & rotation of each bone (in world-space maybe?)
-        if has_parent:
-            import_bone.original_location = (
-                get_psx_bone_matrix_local(armature_bone).translation
-                - get_psx_bone_matrix_local(armature_bone.parent).translation
-            )
-            import_bone.original_location.rotate(
-                get_psx_bone_matrix_local(armature_bone.parent).to_quaternion().conjugated()
-            )
-            import_bone.original_rotation = get_psx_bone_matrix_local(armature_bone).to_quaternion()
-            import_bone.original_rotation.rotate(
-                get_psx_bone_matrix_local(armature_bone.parent).to_quaternion().conjugated()
-            )
-            import_bone.original_rotation.conjugate()
-        else:
-            import_bone.original_location = get_psx_bone_matrix_local(armature_bone).translation.copy()
-            import_bone.original_rotation = get_psx_bone_matrix_local(armature_bone).to_quaternion().conjugated()
+        # Calculate the original location & rotation of each bone, relative to its parent (in the PSK frame).
+        relative_matrix = get_psx_relative_matrix_local(armature_bone)
+        import_bone.original_location = relative_matrix.to_translation()
+        import_bone.original_rotation = relative_matrix.to_quaternion().conjugated()
 
         import_bone.post_rotation = import_bone.original_rotation.conjugated()
         import_bone.rotation_offset = get_rotation_offset(armature_bone)
@@ -348,7 +335,7 @@ def import_psa(
     if len(displaced_bone_names) > 0:
         result.warnings.append(
             f'{len(displaced_bone_names)} bone(s) have been moved since they were imported, so the animations will not '
-            'deform the mesh correctly. Use `Restore Original Orientation` with `Restore Position` on these bones '
+            'deform the mesh correctly. Use `Restore Original Transform` with `Restore Position` on these bones '
             '(or move them back) before importing the animations:\n' + str(displaced_bone_names)
         )
 

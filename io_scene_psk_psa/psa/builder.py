@@ -2,7 +2,7 @@ from bpy.types import Action, AnimData, Context, Object, PoseBone
 from mathutils import Matrix, Quaternion, Vector
 from psk_psa_py.psa.data import Psa
 
-from ..shared.bone_orientation import get_psx_pose_matrix
+from ..shared.bone_orientation import get_psx_pose_matrix, get_psx_relative_pose_matrix
 from ..shared.helpers import (
     PsxBoneCollection,
     convert_bpy_quaternion_to_psx_quaternion,
@@ -91,9 +91,7 @@ class PsaExportBone:
         if attached_armature is None or attached_pose_bone is None:
             return Matrix.Identity(4)
         if attached_pose_bone.parent is not None:
-            attached_bone_matrix = get_psx_pose_matrix(attached_pose_bone.parent).inverted() @ get_psx_pose_matrix(
-                attached_pose_bone
-            )
+            attached_bone_matrix = get_psx_relative_pose_matrix(attached_pose_bone)
         else:
             attached_bone_matrix = attached_armature.matrix_world @ get_psx_pose_matrix(attached_pose_bone)
         return attached_bone_matrix
@@ -108,7 +106,7 @@ def _get_pose_bone_location_and_rotation(
     coordinate_system_transform: Matrix,
 ) -> tuple[Vector, Quaternion]:
     if pose_bone.parent is not None:
-        pose_bone_matrix = get_psx_pose_matrix(pose_bone.parent).inverted() @ get_psx_pose_matrix(pose_bone)
+        pose_bone_matrix = get_psx_relative_pose_matrix(pose_bone)
     else:
         # Root bone
         # Get the bone's pose matrix and transform it into the export space.

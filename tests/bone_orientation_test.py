@@ -6,6 +6,7 @@ from bpy.types import Armature
 from mathutils import Quaternion, Vector
 from psk_psa_py.psa.reader import PsaReader
 from psk_psa_py.psk.reader import read_psk_from_file
+from psk_psa_py.shared.data import PsxBone
 
 from io_scene_psk_psa.psa.importer import PsaImportOptions, import_psa
 from io_scene_psk_psa.psa.builder import PsaBuildOptions, PsaBuildSequence, build_psa
@@ -55,20 +56,53 @@ def to_vector(psx_vector) -> Vector:
     return Vector((psx_vector.x, psx_vector.y, psx_vector.z))
 
 
-@pytest.mark.parametrize('orientation', ORIENTATIONS)
-def test_bones_round_trip(orientation):
-    psk = read_psk_from_file(SHREK_PSK_FILEPATH)
-    armature_object = import_armature(orientation)
+@pytest.fixture
+def shrek_psk():
+    return read_psk_from_file(SHREK_PSK_FILEPATH)
 
-    bones = create_psx_bones([armature_object], export_space='WORLD').bones
 
-    assert len(bones) == len(psk.bones)
-    for expected, result in zip(psk.bones, bones):
-        assert result.psx_bone.parent_index == expected.parent_index
-        assert (to_vector(result.psx_bone.location) - to_vector(expected.location)).length < LOCATION_TOLERANCE
-        assert quaternion_distance(to_quaternion(result.psx_bone.rotation), to_quaternion(expected.rotation)) < (
+@pytest.fixture
+def armature_object():
+    """The Shrek armature, imported with `Align to Children`."""
+    return import_armature('ALIGN_TO_CHILDREN')
+
+
+@pytest.fixture
+def connected_armature_object():
+    """The Shrek armature, imported with `Align to Children` and `Connect Bones`."""
+    return import_armature('ALIGN_TO_CHILDREN', should_connect_bones=True)
+
+
+def get_heads(armature_object) -> dict[str, Vector]:
+    return {bone.name: bone.head_local.copy() for bone in armature_object.data.bones}
+
+
+def get_leaf_name(armature_object) -> str:
+    return next(x.name for x in armature_object.data.bones if len(x.children) == 0)
+
+
+def export_psx_bones(armature_object) -> list[PsxBone]:
+    return [x.psx_bone for x in create_psx_bones([armature_object], export_space='WORLD').bones]
+
+
+def assert_psx_bones_match(expected: list[PsxBone], actual: list[PsxBone]):
+    assert len(actual) == len(expected)
+    for expected_bone, bone in zip(expected, actual):
+        assert bone.parent_index == expected_bone.parent_index
+        assert (to_vector(bone.location) - to_vector(expected_bone.location)).length < LOCATION_TOLERANCE
+        assert quaternion_distance(to_quaternion(bone.rotation), to_quaternion(expected_bone.rotation)) < (
             ROTATION_TOLERANCE
         )
+
+
+def first_sequence_names(psa_reader: PsaReader) -> list[str]:
+    return list(psa_reader.sequences.keys())[:SEQUENCE_COUNT]
+
+
+@pytest.mark.parametrize('orientation', ORIENTATIONS)
+def test_bones_round_trip(orientation, shrek_psk):
+    armature_object = import_armature(orientation)
+    assert_psx_bones_match(shrek_psk.bones, export_psx_bones(armature_object))
 
 
 def test_psk_orientation_has_no_offsets():
@@ -78,8 +112,7 @@ def test_psk_orientation_has_no_offsets():
         assert get_rotation_offset(bone).angle < 1e-4
 
 
-def test_forward_orientation_points_at_children():
-    armature_object = import_armature('ALIGN_TO_CHILDREN')
+def test_forward_orientation_points_at_children(armature_object):
     armature_data: Armature = armature_object.data
 
     offset_count = 0
@@ -96,7 +129,7 @@ def test_forward_orientation_points_at_children():
 
 def test_forward_orientation_keeps_bone_heads():
     psk_armature_object = import_armature('ORIGINAL')
-    psk_heads = {bone.name: bone.head_local.copy() for bone in psk_armature_object.data.bones}
+    psk_heads = get_heads(psk_armature_object)
     bpy.data.objects.remove(psk_armature_object)
 
     armature_object = import_armature('ALIGN_TO_CHILDREN')
@@ -145,7 +178,7 @@ def build_psa_from_actions(armature_object, psa_reader: PsaReader, sequence_name
 
 
 def assert_psa_matches(armature_object, psa_reader: PsaReader):
-    sequence_names = [x for x in psa_reader.sequences.keys()][:SEQUENCE_COUNT]
+    sequence_names = first_sequence_names(psa_reader)
     psa = build_psa_from_actions(armature_object, psa_reader, sequence_names)
     bone_count = len(psa.bones)
     assert bone_count == len(psa_reader.bones)
@@ -288,7 +321,7 @@ def test_best_continuation_points_bones_along_the_expected_chain(filepath):
     assert bpy.ops.psk.import_file(filepath=filepath, components='ARMATURE', bone_orientation='ORIGINAL') == {
         'FINISHED'
     }
-    heads = {bone.name: bone.head_local.copy() for bone in bpy.context.view_layer.objects.active.data.bones}
+    heads = get_heads(bpy.context.view_layer.objects.active)
     bpy.ops.wm.read_homefile(app_template='')
     assert bpy.ops.psk.import_file(filepath=filepath, components='ARMATURE', bone_orientation='ALIGN_TO_CHILDREN') == {
         'FINISHED'
@@ -312,16 +345,14 @@ def test_best_continuation_ignores_distant_helper_bones():
     assert hand.length < 30.0
 
 
-def test_bones_are_not_connected_by_default():
-    armature_object = import_armature('ALIGN_TO_CHILDREN')
+def test_bones_are_not_connected_by_default(armature_object):
     assert not any(bone.use_connect for bone in armature_object.data.bones)
 
 
-def test_connect_bones_connects_the_bones_at_the_tail_of_their_parent():
-    armature_object = import_armature('ALIGN_TO_CHILDREN', should_connect_bones=True)
+def test_connect_bones_connects_the_bones_at_the_tail_of_their_parent(connected_armature_object):
     connected_count = 0
     unconnected_count = 0
-    for bone in armature_object.data.bones:
+    for bone in connected_armature_object.data.bones:
         if bone.parent is None:
             assert not bone.use_connect
             continue
@@ -338,46 +369,37 @@ def test_connect_bones_connects_the_bones_at_the_tail_of_their_parent():
 
 def test_connect_bones_keeps_the_heads_where_they_were():
     original = import_armature('ORIGINAL')
-    heads = {bone.name: bone.head_local.copy() for bone in original.data.bones}
+    heads = get_heads(original)
     bpy.data.objects.remove(original)
     armature_object = import_armature('ALIGN_TO_CHILDREN', should_connect_bones=True)
     for bone in armature_object.data.bones:
         assert (bone.head_local - heads[bone.name]).length < LOCATION_TOLERANCE
 
 
-def test_connect_bones_round_trip():
-    psk = read_psk_from_file(SHREK_PSK_FILEPATH)
-    armature_object = import_armature('ALIGN_TO_CHILDREN', should_connect_bones=True)
-    bones = create_psx_bones([armature_object], export_space='WORLD').bones
-    for expected, result in zip(psk.bones, bones):
-        assert (to_vector(result.psx_bone.location) - to_vector(expected.location)).length < LOCATION_TOLERANCE
-        assert quaternion_distance(to_quaternion(result.psx_bone.rotation), to_quaternion(expected.rotation)) < (
-            ROTATION_TOLERANCE
-        )
+def test_connect_bones_round_trip(shrek_psk, connected_armature_object):
+    assert_psx_bones_match(shrek_psk.bones, export_psx_bones(connected_armature_object))
 
 
 def import_sequences_and_get_warnings(armature_object) -> list[str]:
     with open(SHREK_PSA_FILEPATH, 'rb') as fp:
         psa_reader = PsaReader(fp)
-        options = PsaImportOptions(sequence_names=list(psa_reader.sequences.keys())[:3])
+        options = PsaImportOptions(sequence_names=first_sequence_names(psa_reader))
         return import_psa(bpy.context, psa_reader, armature_object, options).warnings
 
 
-def test_psa_import_warns_about_translated_connected_bones():
+def test_psa_import_warns_about_translated_connected_bones(connected_armature_object):
     # Blender ignores the translation of connected bones, and the animations of this rig do translate them.
-    armature_object = import_armature('ALIGN_TO_CHILDREN', should_connect_bones=True)
-    warnings = import_sequences_and_get_warnings(armature_object)
+    warnings = import_sequences_and_get_warnings(connected_armature_object)
     assert any('connected' in warning for warning in warnings)
 
 
-def test_psa_import_does_not_warn_without_connected_bones():
-    armature_object = import_armature('ALIGN_TO_CHILDREN')
+def test_psa_import_does_not_warn_without_connected_bones(armature_object):
     warnings = import_sequences_and_get_warnings(armature_object)
     assert not any('connected' in warning for warning in warnings)
 
 
 # ---------------------------------------------------------------------------------------------------------------------
-# Restoring the original orientation
+# Restoring the original transform
 
 
 def _snapshot_bones(armature_object):
@@ -399,10 +421,9 @@ def test_original_heads_are_stored_on_import(orientation):
         assert (Vector(bone.psk.original_head) - bone.head_local).length < 1e-4
 
 
-def test_restore_all_bones_returns_them_to_their_psk_frame():
-    armature_object = import_armature('ALIGN_TO_CHILDREN')
+def test_restore_all_bones_returns_them_to_their_psk_frame(armature_object):
     before = _snapshot_bones(armature_object)
-    assert bpy.ops.psk.reorient_bones(scope='ALL', length_mode='KEEP') == {'FINISHED'}
+    assert bpy.ops.psk.restore_original_transform(scope='ALL', length_mode='KEEP') == {'FINISHED'}
     for bone in armature_object.data.bones:
         rest, length, psk_rest = before[bone.name]
         assert get_rotation_offset(bone).angle < 1e-4, f'{bone.name} should have no offset left'
@@ -412,13 +433,12 @@ def test_restore_all_bones_returns_them_to_their_psk_frame():
         assert abs(bone.length - length) < 1e-4
 
 
-def test_restore_selected_bones_only_touches_the_selected_bones():
-    armature_object = import_armature('ALIGN_TO_CHILDREN')
+def test_restore_selected_bones_only_touches_the_selected_bones(armature_object):
     before = _snapshot_bones(armature_object)
     restored = {x.name for x in armature_object.data.bones if len(x.children) == 1}
     assert len(restored) > 0
     _select_bones(armature_object, restored)
-    assert bpy.ops.psk.reorient_bones(scope='SELECTED') == {'FINISHED'}
+    assert bpy.ops.psk.restore_original_transform(scope='SELECTED') == {'FINISHED'}
     for bone in armature_object.data.bones:
         rest, _, psk_rest = before[bone.name]
         if bone.name in restored:
@@ -429,36 +449,25 @@ def test_restore_selected_bones_only_touches_the_selected_bones():
             assert quaternion_distance(get_psx_bone_matrix_local(bone).to_quaternion(), psk_rest.to_quaternion()) < 1e-5
 
 
-def test_restore_active_bone_only_touches_the_active_bone():
-    armature_object = import_armature('ALIGN_TO_CHILDREN')
+def test_restore_active_bone_only_touches_the_active_bone(armature_object):
     armature_data: Armature = armature_object.data
     target_name = next(x.name for x in armature_data.bones if len(x.children) == 1)
     armature_data.bones.active = armature_data.bones[target_name]
     before = _snapshot_bones(armature_object)
-    assert bpy.ops.psk.reorient_bones(scope='ACTIVE') == {'FINISHED'}
+    assert bpy.ops.psk.restore_original_transform(scope='ACTIVE') == {'FINISHED'}
     for bone in armature_data.bones:
         changed = quaternion_distance(bone.matrix_local.to_quaternion(), before[bone.name][0].to_quaternion()) > 1e-4
         assert changed == (bone.name == target_name)
 
 
-def test_restore_does_not_change_the_export():
-    armature_object = import_armature('ALIGN_TO_CHILDREN')
-    expected = create_psx_bones([armature_object], export_space='WORLD').bones
-    assert bpy.ops.psk.reorient_bones(scope='ALL') == {'FINISHED'}
-    bones = create_psx_bones([armature_object], export_space='WORLD').bones
-    for expected_bone, bone in zip(expected, bones):
-        assert (
-            to_vector(bone.psx_bone.location) - to_vector(expected_bone.psx_bone.location)
-        ).length < LOCATION_TOLERANCE
-        assert (
-            quaternion_distance(to_quaternion(bone.psx_bone.rotation), to_quaternion(expected_bone.psx_bone.rotation))
-            < ROTATION_TOLERANCE
-        )
+def test_restore_does_not_change_the_export(armature_object):
+    expected = export_psx_bones(armature_object)
+    assert bpy.ops.psk.restore_original_transform(scope='ALL') == {'FINISHED'}
+    assert_psx_bones_match(expected, export_psx_bones(armature_object))
 
 
-def test_restore_with_fixed_length():
-    armature_object = import_armature('ALIGN_TO_CHILDREN')
-    assert bpy.ops.psk.reorient_bones(scope='ALL', length_mode='FIXED', bone_length=2.5) == {'FINISHED'}
+def test_restore_with_fixed_length(armature_object):
+    assert bpy.ops.psk.restore_original_transform(scope='ALL', length_mode='FIXED', bone_length=2.5) == {'FINISHED'}
     for bone in armature_object.data.bones:
         assert abs(bone.length - 2.5) < 1e-3
 
@@ -469,89 +478,74 @@ def _move_head(armature_object, name: str, delta: Vector):
     bpy.ops.object.mode_set(mode='OBJECT')
 
 
-def test_restore_position_moves_the_head_back():
-    armature_object = import_armature('ALIGN_TO_CHILDREN')
-    leaf_name = next(x.name for x in armature_object.data.bones if len(x.children) == 0)
+def test_restore_position_moves_the_head_back(armature_object):
+    leaf_name = get_leaf_name(armature_object)
     original_head = armature_object.data.bones[leaf_name].head_local.copy()
     _move_head(armature_object, leaf_name, Vector((1.0, 2.0, 3.0)))
     assert (armature_object.data.bones[leaf_name].head_local - original_head).length > 1.0
 
     _select_bones(armature_object, {leaf_name})
-    assert bpy.ops.psk.reorient_bones(scope='SELECTED', should_restore_position=True) == {'FINISHED'}
+    assert bpy.ops.psk.restore_original_transform(scope='SELECTED', should_restore_position=True) == {'FINISHED'}
     assert (armature_object.data.bones[leaf_name].head_local - original_head).length < 1e-3
 
 
-def test_restore_without_position_keeps_the_head():
-    armature_object = import_armature('ALIGN_TO_CHILDREN')
-    leaf_name = next(x.name for x in armature_object.data.bones if len(x.children) == 0)
+def test_restore_without_position_keeps_the_head(armature_object):
+    leaf_name = get_leaf_name(armature_object)
     original_head = armature_object.data.bones[leaf_name].head_local.copy()
     _move_head(armature_object, leaf_name, Vector((1.0, 2.0, 3.0)))
     moved_head = armature_object.data.bones[leaf_name].head_local.copy()
 
     _select_bones(armature_object, {leaf_name})
-    assert bpy.ops.psk.reorient_bones(scope='SELECTED', should_restore_position=False) == {'FINISHED'}
+    assert bpy.ops.psk.restore_original_transform(scope='SELECTED', should_restore_position=False) == {'FINISHED'}
     head = armature_object.data.bones[leaf_name].head_local
     assert (head - moved_head).length < 1e-4
     assert (head - original_head).length > 1.0
 
 
-def test_restore_keeps_the_heads_of_connected_bones():
-    armature_object = import_armature('ALIGN_TO_CHILDREN', should_connect_bones=True)
-    bones = armature_object.data.bones
+def test_restore_keeps_the_heads_of_connected_bones(connected_armature_object):
+    bones = connected_armature_object.data.bones
     connected_parents = {x.parent.name for x in bones if x.use_connect}
     assert len(connected_parents) > 0
-    heads = {x.name: x.head_local.copy() for x in bones}
-    _select_bones(armature_object, connected_parents)
-    assert bpy.ops.psk.reorient_bones(scope='SELECTED') == {'FINISHED'}
-    for bone in armature_object.data.bones:
+    heads = get_heads(connected_armature_object)
+    _select_bones(connected_armature_object, connected_parents)
+    assert bpy.ops.psk.restore_original_transform(scope='SELECTED') == {'FINISHED'}
+    for bone in connected_armature_object.data.bones:
         assert (bone.head_local - heads[bone.name]).length < 1e-3, f'{bone.name} moved'
     for name in connected_parents:
-        assert not any(x.use_connect for x in armature_object.data.bones[name].children)
+        assert not any(x.use_connect for x in connected_armature_object.data.bones[name].children)
 
 
-def test_restore_with_nothing_selected_is_cancelled():
-    armature_object = import_armature('ALIGN_TO_CHILDREN')
+def test_restore_with_nothing_selected_is_cancelled(armature_object):
     _select_bones(armature_object, set())
-    assert bpy.ops.psk.reorient_bones(scope='SELECTED') == {'CANCELLED'}
+    assert bpy.ops.psk.restore_original_transform(scope='SELECTED') == {'CANCELLED'}
 
 
-def test_restore_detects_animation_data():
+def test_restore_detects_animation_data(armature_object):
     from io_scene_psk_psa.shared.operators import _has_animation_data
 
-    armature_object = import_armature('ALIGN_TO_CHILDREN')
     assert not _has_animation_data(armature_object)
     armature_object.animation_data_create()
     armature_object.animation_data.action = bpy.data.actions.new('Action')
     assert _has_animation_data(armature_object)
 
 
-def test_original_rotation_is_stored_for_every_bone():
-    armature_object = import_armature('ALIGN_TO_CHILDREN')
-    psk = read_psk_from_file(SHREK_PSK_FILEPATH)
-    assert len(armature_object.data.bones) == len(psk.bones)
+def test_original_rotation_is_stored_for_every_bone(shrek_psk, armature_object):
+    assert len(armature_object.data.bones) == len(shrek_psk.bones)
     for bone in armature_object.data.bones:
         assert Quaternion(tuple(bone.psk.original_rotation)).magnitude > 0.99
 
 
-def test_rotating_a_bone_afterwards_keeps_the_export():
+def test_rotating_a_bone_afterwards_keeps_the_export(shrek_psk, armature_object):
     # The original rotation is stored (rather than the difference to the bone's rotation), so it stays correct when the
     # bone is rotated by hand.
-    psk = read_psk_from_file(SHREK_PSK_FILEPATH)
-    armature_object = import_armature('ALIGN_TO_CHILDREN')
     bpy.ops.object.mode_set(mode='EDIT')
     for edit_bone in armature_object.data.edit_bones:
         edit_bone.roll += 0.7
     bpy.ops.object.mode_set(mode='OBJECT')
-    bones = create_psx_bones([armature_object], export_space='WORLD').bones
-    for expected, result in zip(psk.bones, bones):
-        assert (to_vector(result.psx_bone.location) - to_vector(expected.location)).length < LOCATION_TOLERANCE
-        assert quaternion_distance(to_quaternion(result.psx_bone.rotation), to_quaternion(expected.rotation)) < (
-            ROTATION_TOLERANCE
-        )
+    assert_psx_bones_match(shrek_psk.bones, export_psx_bones(armature_object))
 
 
-def test_bones_without_an_original_rotation_are_used_as_is():
-    armature_object = import_armature('ALIGN_TO_CHILDREN')
+def test_bones_without_an_original_rotation_are_used_as_is(armature_object):
     bpy.ops.object.mode_set(mode='EDIT')
     edit_bone = armature_object.data.edit_bones.new('New')
     edit_bone.head, edit_bone.tail = (0.0, 0.0, 0.0), (0.0, 1.0, 0.0)
@@ -562,21 +556,20 @@ def test_bones_without_an_original_rotation_are_used_as_is():
 
     # There is nothing to restore it to.
     _select_bones(armature_object, {'New'})
-    assert bpy.ops.psk.reorient_bones(scope='SELECTED') == {'CANCELLED'}
+    assert bpy.ops.psk.restore_original_transform(scope='SELECTED') == {'CANCELLED'}
 
 
-def test_psa_import_warns_about_moved_bones():
-    armature_object = import_armature('ALIGN_TO_CHILDREN')
+def test_psa_import_warns_about_moved_bones(armature_object):
     assert not any('moved' in warning for warning in import_sequences_and_get_warnings(armature_object))
 
-    leaf_name = next(x.name for x in armature_object.data.bones if len(x.children) == 0)
+    leaf_name = get_leaf_name(armature_object)
     _move_head(armature_object, leaf_name, Vector((1.0, 2.0, 3.0)))
     warnings = import_sequences_and_get_warnings(armature_object)
     assert any('moved' in warning and leaf_name in warning for warning in warnings)
 
     # Restoring the position gets rid of the warning.
     _select_bones(armature_object, {leaf_name})
-    assert bpy.ops.psk.reorient_bones(scope='SELECTED') == {'FINISHED'}
+    assert bpy.ops.psk.restore_original_transform(scope='SELECTED') == {'FINISHED'}
     assert not any('moved' in warning for warning in import_sequences_and_get_warnings(armature_object))
 
 
@@ -603,7 +596,7 @@ def test_psa_export_and_reimport_round_trip(orientation, tmp_path):
     assert bpy.ops.psa.import_all(filepath=SHREK_PSA_FILEPATH) == {'FINISHED'}
     with open(SHREK_PSA_FILEPATH, 'rb') as fp:
         psa_reader = PsaReader(fp)
-        sequence_names = [x for x in psa_reader.sequences.keys()][:SEQUENCE_COUNT]
+        sequence_names = first_sequence_names(psa_reader)
         psa = build_psa_from_actions(armature_object, psa_reader, sequence_names)
     expected = _snapshot_actions(sequence_names)
     assert len(expected) > 0

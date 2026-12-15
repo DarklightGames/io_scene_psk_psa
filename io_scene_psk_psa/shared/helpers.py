@@ -18,7 +18,7 @@ from mathutils import Matrix, Vector
 from mathutils import Quaternion as BpyQuaternion
 from psk_psa_py.shared.data import PsxBone, Quaternion, Vector3
 
-from ..shared.bone_orientation import get_psx_bone_matrix_local
+from ..shared.bone_orientation import get_psx_bone_matrix_local, get_psx_relative_matrix_local
 from ..shared.types import BpyCollectionProperty, PSX_PG_bone_collection_list_item
 
 
@@ -290,16 +290,15 @@ def create_psx_bones_from_blender_bones(
                 pass
 
         # The bones are exported in their PSK frame (which differs from the Blender frame if the bone was re-oriented).
-        bone_matrix = get_psx_bone_matrix_local(bone)
+        relative_matrix = get_psx_relative_matrix_local(bone)
 
         if bone.parent is not None:
             # Child bone.
-            relative_matrix = get_psx_bone_matrix_local(bone.parent).inverted_safe() @ bone_matrix
             rotation = relative_matrix.to_quaternion().conjugated()
             location = relative_matrix.to_translation()
         else:
-            location = armature_object_matrix_world @ bone_matrix.to_translation()
-            bone_rotation = bone_matrix.to_quaternion().conjugated()
+            location = armature_object_matrix_world @ relative_matrix.to_translation()
+            bone_rotation = relative_matrix.to_quaternion().conjugated()
             rotation = bone_rotation @ armature_object_matrix_world.to_3x3().to_quaternion()
             rotation.conjugate()
 

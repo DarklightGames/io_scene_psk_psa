@@ -1,5 +1,5 @@
 from bpy.types import Panel
-from ..shared.operators import PSK_OT_reorient_bones
+from ..shared.operators import PSK_OT_restore_original_transform
 
 
 class PSK_PT_material(Panel):
@@ -48,7 +48,9 @@ class PSK_PT_bone(Panel):
         col.enabled = False
         col.prop(bone.psk, 'original_rotation')
         col.prop(bone.psk, 'original_head')
-        operator = layout.operator(PSK_OT_reorient_bones.bl_idname, text='Restore Original', icon='LOOP_BACK')
+        operator = layout.operator(
+            PSK_OT_restore_original_transform.bl_idname, text='Restore Original', icon='LOOP_BACK'
+        )
         operator.scope = 'ACTIVE'
 
 
@@ -67,7 +69,9 @@ class PSK_PT_armature(Panel):
     def draw(self, context):
         layout = self.layout
         assert layout is not None
-        layout.operator(PSK_OT_reorient_bones.bl_idname, text='Restore Original Orientation', icon='LOOP_BACK')
+        layout.operator(
+            PSK_OT_restore_original_transform.bl_idname, text='Restore Original Transform', icon='LOOP_BACK'
+        )
 
 
 _classes = (

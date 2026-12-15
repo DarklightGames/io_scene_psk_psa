@@ -76,9 +76,9 @@ def _has_animation_data(armature_object) -> bool:
     return animation_data is not None and (animation_data.action is not None or len(animation_data.nla_tracks) > 0)
 
 
-class PSK_OT_reorient_bones(Operator):
-    bl_idname = 'psk.reorient_bones'
-    bl_label = 'Restore Original Orientation'
+class PSK_OT_restore_original_transform(Operator):
+    bl_idname = 'psk.restore_original_transform'
+    bl_label = 'Restore Original Transform'
     bl_description = (
         'Restore the bones to the orientation (and, optionally, the position) that they had when they were imported.\n\n'
         'Exports are unaffected, since the original orientation is what is exported'
@@ -174,7 +174,7 @@ class PSK_OT_reorient_bones(Operator):
 
 
 _classes = (
-    PSK_OT_reorient_bones,
+    PSK_OT_restore_original_transform,
     PSK_OT_bone_collection_list_populate,
     PSK_OT_bone_collection_list_select_all,
 )

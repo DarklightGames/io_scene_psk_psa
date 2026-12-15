@@ -113,20 +113,38 @@ def _is_identity(rotation: Quaternion) -> bool:
     return 1.0 - abs(rotation.w) < _IDENTITY_EPSILON
 
 
-def get_psx_bone_matrix_local(bone: Bone) -> Matrix:
-    """Returns the armature-space rest matrix of the bone, in its PSK frame."""
+def _apply_offset(matrix: Matrix, bone: Bone) -> Matrix:
+    """Returns the matrix with the frame of the bone swapped for its PSK frame."""
     offset = get_rotation_offset(bone)
     if _is_identity(offset):
-        return bone.matrix_local.copy()
-    return bone.matrix_local @ offset.to_matrix().to_4x4()
+        return matrix.copy()
+    return matrix @ offset.to_matrix().to_4x4()
+
+
+def get_psx_bone_matrix_local(bone: Bone) -> Matrix:
+    """Returns the armature-space rest matrix of the bone, in its PSK frame."""
+    return _apply_offset(bone.matrix_local, bone)
 
 
 def get_psx_pose_matrix(pose_bone: PoseBone) -> Matrix:
     """Returns the armature-space pose matrix of the pose bone, in its PSK frame."""
-    offset = get_rotation_offset(pose_bone.bone)
-    if _is_identity(offset):
-        return pose_bone.matrix.copy()
-    return pose_bone.matrix @ offset.to_matrix().to_4x4()
+    return _apply_offset(pose_bone.matrix, pose_bone.bone)
+
+
+def get_psx_relative_matrix_local(bone: Bone) -> Matrix:
+    """Returns the rest matrix of the bone relative to its parent (armature space for a root), in the PSK frame."""
+    matrix = get_psx_bone_matrix_local(bone)
+    if bone.parent is None:
+        return matrix
+    return get_psx_bone_matrix_local(bone.parent).inverted_safe() @ matrix
+
+
+def get_psx_relative_pose_matrix(pose_bone: PoseBone) -> Matrix:
+    """Returns the pose matrix of the pose bone relative to its parent (armature space for a root), in the PSK frame."""
+    matrix = get_psx_pose_matrix(pose_bone)
+    if pose_bone.parent is None:
+        return matrix
+    return get_psx_pose_matrix(pose_bone.parent).inverted_safe() @ matrix
 
 
 def capture_psk_rotations(armature_data: Armature) -> dict[str, Quaternion]:
@@ -234,6 +252,12 @@ def _choose_targets(edit_bone: EditBone, chain_depths: Mapping[str, int]) -> tup
         direction = children[0].head - head
     length = max(max((x.head - head).dot(direction.normalized()) for x in children), MINIMUM_BONE_LENGTH)
     return direction, length
+
+
+def _orient_to_frame(edit_bone: EditBone, rotation: Quaternion, length: float):
+    """Points the bone along the Y axis of the frame, keeping its Z axis as close to the frame's as possible."""
+    edit_bone.tail = edit_bone.head + (rotation @ Vector((0.0, 1.0, 0.0))) * length
+    edit_bone.align_roll(rotation @ Vector((0.0, 0.0, 1.0)))
 
 
 def reorient_edit_bones(
@@ -354,8 +378,7 @@ def restore_edit_bones(
         bone_length = max(edit_bone.length if length is None else length, MINIMUM_BONE_LENGTH)
         if should_restore_position:
             edit_bone.head = Vector(armature_data.bones[name].psk.original_head)
-        edit_bone.tail = edit_bone.head + (psk_rotation @ Vector((0.0, 1.0, 0.0))) * bone_length
-        edit_bone.align_roll(psk_rotation @ Vector((0.0, 0.0, 1.0)))
+        _orient_to_frame(edit_bone, psk_rotation, bone_length)
 
 
 def get_selected_bone_names(armature_object: Object) -> list[str]:
@@ -397,8 +420,7 @@ def restore_armature(
         restore_edit_bones(armature_data, names, psk_rotations, should_restore_position, length)
     finally:
         bpy.ops.object.mode_set(mode='OBJECT')
-
-    if previous_mode != 'OBJECT':
-        bpy.ops.object.mode_set(mode=previous_mode)
-    view_layer.objects.active = previous_active_object
+        if previous_mode != 'OBJECT':
+            bpy.ops.object.mode_set(mode=previous_mode)
+        view_layer.objects.active = previous_active_object
     return len(names)
