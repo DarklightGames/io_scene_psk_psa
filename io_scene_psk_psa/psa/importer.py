@@ -521,7 +521,6 @@ def import_psa(
                     fcurve_data[1::2] = resampled_sequence_data_matrix[:, bone_index, fcurve_index]
                     fcurve.keyframe_points.add(target_frame_count)
                     fcurve.keyframe_points.foreach_set('co', fcurve_data)
-                    # Setting this per keyframe is slow, because each assignment triggers an RNA update.
                     fcurve.keyframe_points.foreach_set('interpolation', interpolation_data)
                     fcurve.update()
 
