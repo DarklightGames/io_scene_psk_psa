@@ -1,4 +1,4 @@
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable
 from typing import cast as typing_cast
 
 import bpy
@@ -80,40 +80,72 @@ class ImportBone:
         self.fcurves: list[FCurve] = []
 
 
-def _rotate_scale(scale: Vector, rotation: Quaternion) -> Vector:
-    """
-    Maps a scale from one frame to another that is rotated by `rotation`.
-    Scale has no direction, so this is only exact when `rotation` permutes the axes (i.e., multiples of 90 degrees).
-    """
-    matrix = rotation.to_matrix()
-    return Vector(tuple(sum(abs(matrix[row][column]) * scale[column] for column in range(3)) for row in range(3)))
+def _quaternion_left_product_matrix(q: Quaternion) -> np.ndarray:
+    """Returns the matrix M such that `q @ p` equals `M @ p`, with quaternions as (w, x, y, z) vectors."""
+    w, x, y, z = q
+    return np.array(((w, -x, -y, -z), (x, w, -z, y), (y, z, w, -x), (z, -y, x, w)))
 
 
-def _calculate_fcurve_data(import_bone: ImportBone, key_data: Sequence[float]):
-    # Convert world-space transforms to local-space transforms.
-    key_rotation = Quaternion(key_data[0:4])
-    key_location = Vector(key_data[4:7])
-    q = import_bone.post_rotation.copy()
-    q.rotate(import_bone.original_rotation)
-    rotation = q
-    q = import_bone.post_rotation.copy()
-    if import_bone.parent is None:
-        q.rotate(key_rotation.conjugated())
-    else:
-        q.rotate(key_rotation)
-    rotation.rotate(q.conjugated())
-    location = key_location - import_bone.original_location
-    location.rotate(import_bone.post_rotation.conjugated())
-    scale = Vector(key_data[7:10])
-    offset = import_bone.rotation_offset
-    if not is_identity_rotation(offset):
-        # The values so far are relative to the PSK frame of the bone. Convert them to the bone's frame in Blender.
-        rotation = offset @ rotation @ offset.conjugated()
-        location.rotate(offset)
-        if not (scale.x == scale.y == scale.z):
-            # Scale is axis-dependent, so carry it over to the axes of the bone (exact for 90 degree offsets).
-            scale = _rotate_scale(scale, offset)
-    return rotation.w, rotation.x, rotation.y, rotation.z, location.x, location.y, location.z, scale.x, scale.y, scale.z
+def _quaternion_right_product_matrix(q: Quaternion) -> np.ndarray:
+    """Returns the matrix M such that `p @ q` equals `M @ p`, with quaternions as (w, x, y, z) vectors."""
+    w, x, y, z = q
+    return np.array(((w, -x, -y, -z), (x, w, z, -y), (y, -z, w, x), (z, y, -x, w)))
+
+
+_QUATERNION_CONJUGATE_MATRIX = np.diag((1.0, -1.0, -1.0, -1.0))
+
+
+class LocalSpaceTransform:
+    """
+    Converts the keys of a bone from the PSA's space to the local space of the armature bone. Each part of the
+    conversion is linear in the key data, so it is done with matrices that apply to all the frames of a sequence at once.
+    """
+
+    def __init__(self, import_bone: ImportBone):
+        offset = import_bone.rotation_offset
+        post_rotation = import_bone.post_rotation
+        # The rotation is `post_rotation⁻¹ @ key' @ original_rotation @ post_rotation`, where `key'` is the conjugate
+        # of the key's rotation, except for root bones, where it is the key's rotation.
+        self.rotation_matrix = _quaternion_left_product_matrix(
+            post_rotation.conjugated()
+        ) @ _quaternion_right_product_matrix(import_bone.original_rotation @ post_rotation)
+        if import_bone.parent is not None:
+            self.rotation_matrix = self.rotation_matrix @ _QUATERNION_CONJUGATE_MATRIX
+        # The location is rotated by `post_rotation⁻¹`.
+        self.original_location = np.array(import_bone.original_location)
+        self.location_matrix = np.array(post_rotation.conjugated().to_matrix())
+        # The values so far are relative to the PSK frame of the bone. If the bone was re-oriented, they are taken to
+        # its frame in Blender: the rotation becomes `offset @ r @ offset⁻¹`, and the location is rotated by `offset`.
+        self.offset_matrix: np.ndarray | None = None
+        self.scale_matrix: np.ndarray | None = None
+        if not is_identity_rotation(offset):
+            self.offset_matrix = _quaternion_left_product_matrix(offset) @ _quaternion_right_product_matrix(
+                offset.conjugated()
+            )
+            offset_rotation_matrix = np.array(offset.to_matrix())
+            self.location_matrix = offset_rotation_matrix @ self.location_matrix
+            # Scale has no direction, so non-uniform scale is mapped onto the axes of the bone by the absolute values of
+            # the offset's rotation matrix. This is only exact when the offset permutes the axes (multiples of 90°).
+            self.scale_matrix = np.abs(offset_rotation_matrix)
+
+    def apply(self, data: np.ndarray):
+        """
+        Converts the key data of the bone in place.
+
+        @param data: An Fx10 matrix of the bone's keys, where F is the number of frames.
+        """
+        rotation = data[:, 0:4] @ self.rotation_matrix.T
+        # Keep the scalar part non-negative. The keys of a PSA often flip sign between frames, so this avoids
+        # interpolating the long way around between them (it matches the sign that `mathutils` used to produce here).
+        rotation[rotation[:, 0] < 0.0] *= -1.0
+        if self.offset_matrix is not None:
+            rotation = rotation @ self.offset_matrix.T
+        data[:, 0:4] = rotation
+        data[:, 4:7] = (data[:, 4:7] - self.original_location) @ self.location_matrix.T
+        if self.scale_matrix is not None:
+            scale = data[:, 7:10]
+            is_non_uniform = (scale[:, 0] != scale[:, 1]) | (scale[:, 1] != scale[:, 2])
+            scale[is_non_uniform] = scale[is_non_uniform] @ self.scale_matrix.T
 
 
 # Translations smaller than this are not considered to be translations.
@@ -333,6 +365,8 @@ def import_psa(
         import_bone.post_rotation = import_bone.original_rotation.conjugated()
         import_bone.rotation_offset = get_rotation_offset(armature_bone)
 
+    local_space_transforms = [LocalSpaceTransform(x) if x is not None else None for x in import_bones]
+
     # The keys of a PSA are relative to the original (imported) positions of the bones.
     displaced_bone_names = [
         x.armature_bone.name for x in import_bones if x is not None and is_head_displaced(x.armature_bone)
@@ -351,6 +385,8 @@ def import_psa(
             [x.name for x in bones_with_missing_parents]
         )
         result.warnings.append(message)
+
+    linear_interpolation = bpy.types.Keyframe.bl_rna.properties['interpolation'].enum_items['LINEAR'].value
 
     context.window_manager.progress_begin(0, len(sequences))
 
@@ -450,11 +486,7 @@ def import_psa(
             for bone_index, import_bone in enumerate(import_bones):
                 if import_bone is None:
                     continue
-                for frame_index in range(sequence.frame_count):
-                    # This bone has writeable keyframes for this frame.
-                    key_data = sequence_data_matrix[frame_index, bone_index]
-                    # Calculate the local-space key data for the bone.
-                    sequence_data_matrix[frame_index, bone_index] = _calculate_fcurve_data(import_bone, key_data)
+                local_space_transforms[bone_index].apply(sequence_data_matrix[:, bone_index])
 
                 # Blender ignores the location of connected bones, so any translation that is written for them is lost.
                 bone_track_flags = sequence_bone_track_flags.get(bone_index, 0)
@@ -477,6 +509,7 @@ def import_psa(
             target_frame_count = resampled_sequence_data_matrix.shape[0]
             fcurve_data = np.zeros(2 * target_frame_count, dtype=float)
             fcurve_data[0::2] = range(target_frame_count)
+            interpolation_data = np.full(target_frame_count, linear_interpolation, dtype=np.int32)
 
             for bone_index, import_bone in enumerate(import_bones):
                 if import_bone is None:
@@ -488,8 +521,9 @@ def import_psa(
                     fcurve_data[1::2] = resampled_sequence_data_matrix[:, bone_index, fcurve_index]
                     fcurve.keyframe_points.add(target_frame_count)
                     fcurve.keyframe_points.foreach_set('co', fcurve_data)
-                    for fcurve_keyframe in fcurve.keyframe_points:
-                        fcurve_keyframe.interpolation = 'LINEAR'
+                    # Setting this per keyframe is slow, because each assignment triggers an RNA update.
+                    fcurve.keyframe_points.foreach_set('interpolation', interpolation_data)
+                    fcurve.update()
 
             if options.should_convert_to_samples:
                 # Bake the curve to samples.
