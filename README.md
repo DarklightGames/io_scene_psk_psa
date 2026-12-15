@@ -13,6 +13,7 @@ For Blender 4.2 and higher, download the latest version from the [Blender Extens
 For Blender 4.1 and lower, see [Legacy Compatibility](#legacy-compatibility).
 
 # Features
+* Bones can be re-oriented to point at their children (like a regular FK rig) without affecting the compatibility of PSK/PSA exports with the original skeleton.
 * [Bone collections](https://docs.blender.org/manual/en/latest/animation/armatures/bones/bone_collections.html#bone-collections) can be excluded from PSK/PSA export (useful for excluding non-contributing bones such as IK controllers).
 * [Collection Exporters](https://docs.blender.org/manual/en/latest/scene_layout/collections/collections.html#exporters) for reliable, repeatable export workflow.
 * Non-standard model data (.pskx) is supported for import (vertex normals, extra UV channels, vertex colors, shape keys) and, for export, vertex normals only. Note that the vast majority of Unreal Engine versions cannot import PSKX files.
@@ -70,6 +71,21 @@ The PSK format, unlike other more modern formats, has no explicit or implicit un
 The method I prefer is to simply change the Blender [scene properties](https://docs.blender.org/manual/en/5.0/scene_layout/scene/properties.html#units) to match the unit system and scale for the game you're using. This is non-destructive and ensures that the unit scaling of any PSK or PSA exports from Blender will match the source file from which it was derived.
 
 The second option is to simply change the `Scale` value on the PSK import dialog. This will scale the armature by the factor provided. Note that this is more destructive, but may be preferable if you don't intend on exporting PSKs or PSAs to a game engine.
+
+## Why do the imported bones point in different directions than the bones in the game's skeleton?
+PSK files don't store where a bone points or how long it is, so by default the importer re-orients the bones to point at their children, like a regular FK rig. Choose `Original` for `Bone Orientation` on the import dialog if you would rather keep the orientation from the PSK file.
+
+Exports are not affected. The original orientation of every bone is remembered (see the `PSK Bone` panel in the `Bone` tab), so PSKs and PSAs you export, and PSAs you import, stay compatible with the original skeleton.
+
+### Troubleshooting
+| Problem | Fix |
+| --- | --- |
+| A bone points at the wrong child, or somewhere odd (weapon, IK or other helper bones, for example). | Select the bones and use `Restore Original Transform` (the `Restore Original` button in the `PSK Bone` panel, or the button in the `PSK Armature` panel in the `Armature` tab). The bones go back to their PSK orientation, and optionally to their imported position (`Restore Position`). |
+| The bones at the ends of chains (fingertips, toes) are too short or too long. | Change `Leaf Bone Length` on the import dialog: `Automatic` makes them short, `Match Parent` makes them as long as the bone before them, and `Fixed` uses the `Bone Length` you set. |
+| Animations play back wrong on connected bones. | `Connect Bones` is off by default because Blender ignores the translation of connected bones, and many PSA animations translate them. Import without it, or disconnect the bones. The PSA importer warns you when this happens. |
+| Animations deform the mesh incorrectly after I moved some bones. | PSA animations are made for the positions the bones had when they were imported. The PSA importer warns you about bones that have moved. Move them back, or use `Restore Original Transform` with `Restore Position`, before importing the animations. |
+| Animations I imported earlier look different after restoring the orientation. | The keys were made for the previous orientation of the bones. Restore the bones first, then import the animations again. |
+| Scale animations look wrong. | Scale keys that aren't uniform (the same on all axes) may not play back correctly on re-oriented bones. Import with `Original` as the `Bone Orientation` if you need them. |
 
 ## How do I control shading for PSK exports?
 The standard PSK format does not support vertex normals and instead uses [smoothing groups](https://en.wikipedia.org/wiki/Smoothing_group) to control shading. A mesh's Custom Split Normals Data is ignored unless you enable `Vertex Normals` under `Extended Format` in the export options, which writes a PSKX file instead (note that the vast majority of Unreal Engine versions cannot import PSKX files, so only enable this if your target tool supports it). The exported vertex normals are the average of the normals of the face corners sharing each vertex, so custom split normals, sharp edges and the Edge Split modifier all affect the result. Without that option, the best way to control shading is to use sharp edges and the Edge Split modifier.

@@ -9,6 +9,7 @@ from mathutils import Matrix, Quaternion
 from psk_psa_py.psk.data import Psk
 from psk_psa_py.shared.data import PsxBone, Vector3
 
+from ..shared.bone_orientation import get_psx_bone_matrix_local
 from ..shared.helpers import (
     ObjectNode,
     ObjectTree,
@@ -71,7 +72,8 @@ def _get_mesh_export_space_matrix(node: ObjectNode | None, export_space: str) ->
             root_armature_data = typing_cast(Armature, root_armature_object.data)
             if len(root_armature_data.bones) == 0:
                 raise RuntimeError(f'Armature {root_armature_data.name} has no bones')
-            return (armature_space_matrix @ relative_matrix @ root_armature_data.bones[0].matrix_local).inverted()
+            root_bone_matrix = get_psx_bone_matrix_local(root_armature_data.bones[0])
+            return (armature_space_matrix @ relative_matrix @ root_bone_matrix).inverted()
         case _:
             assert False, f'Invalid export space: {export_space}'
 

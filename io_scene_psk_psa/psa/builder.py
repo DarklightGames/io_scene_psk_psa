@@ -2,6 +2,7 @@ from bpy.types import Action, AnimData, Context, Object, PoseBone
 from mathutils import Matrix, Quaternion, Vector
 from psk_psa_py.psa.data import Psa
 
+from ..shared.bone_orientation import get_psx_pose_matrix, get_psx_relative_pose_matrix
 from ..shared.helpers import (
     PsxBoneCollection,
     convert_bpy_quaternion_to_psx_quaternion,
@@ -90,9 +91,9 @@ class PsaExportBone:
         if attached_armature is None or attached_pose_bone is None:
             return Matrix.Identity(4)
         if attached_pose_bone.parent is not None:
-            attached_bone_matrix = attached_pose_bone.parent.matrix.inverted() @ attached_pose_bone.matrix
+            attached_bone_matrix = get_psx_relative_pose_matrix(attached_pose_bone)
         else:
-            attached_bone_matrix = attached_armature.matrix_world @ attached_pose_bone.matrix
+            attached_bone_matrix = attached_armature.matrix_world @ get_psx_pose_matrix(attached_pose_bone)
         return attached_bone_matrix
 
 
@@ -105,7 +106,7 @@ def _get_pose_bone_location_and_rotation(
     coordinate_system_transform: Matrix,
 ) -> tuple[Vector, Quaternion]:
     if pose_bone.parent is not None:
-        pose_bone_matrix = pose_bone.parent.matrix.inverted() @ pose_bone.matrix
+        pose_bone_matrix = get_psx_relative_pose_matrix(pose_bone)
     else:
         # Root bone
         # Get the bone's pose matrix and transform it into the export space.
@@ -115,21 +116,21 @@ def _get_pose_bone_location_and_rotation(
         if export_bone.is_attached_to_armature:
             # Get the world space matrix of both this bone and the bone that we're attached to,
             # then calculate a matrix relative to the attached bone.
-            world_matrix = armature_object.matrix_world @ pose_bone.matrix
+            world_matrix = armature_object.matrix_world @ get_psx_pose_matrix(pose_bone)
             assert export_bone.armature_object
             my_parent = export_bone.armature_object.parent
             assert my_parent
             my_parent_bone = export_bone.armature_object.parent_bone
             assert my_parent.pose
             parent_pose_bone = my_parent.pose.bones[my_parent_bone]
-            parent_world_matrix = my_parent.matrix_world @ parent_pose_bone.matrix
+            parent_world_matrix = my_parent.matrix_world @ get_psx_pose_matrix(parent_pose_bone)
             pose_bone_matrix = parent_world_matrix.inverted() @ world_matrix
         else:
             match export_space:
                 case 'ARMATURE':
-                    pose_bone_matrix = pose_bone.matrix
+                    pose_bone_matrix = get_psx_pose_matrix(pose_bone)
                 case 'WORLD':
-                    pose_bone_matrix = armature_object.matrix_world @ pose_bone.matrix
+                    pose_bone_matrix = armature_object.matrix_world @ get_psx_pose_matrix(pose_bone)
                 case 'ROOT':
                     pose_bone_matrix = Matrix.Identity(4)
                 case _:

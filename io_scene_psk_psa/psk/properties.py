@@ -1,8 +1,9 @@
 import sys
 
-from bpy.props import BoolProperty, EnumProperty, FloatProperty, StringProperty
+from bpy.props import BoolProperty, EnumProperty, FloatProperty, FloatVectorProperty, StringProperty
 from bpy.types import PropertyGroup
 
+from ..shared.bone_orientation import bone_length_mode_items, bone_orientation_items
 from ..shared.types import trim_name_whitespace_property
 
 mesh_triangle_types_items = (
@@ -26,6 +27,28 @@ class PSX_PG_material(PropertyGroup):
     mesh_triangle_type: EnumProperty(name='Triangle Type', items=mesh_triangle_types_items)
     mesh_triangle_bit_flags: EnumProperty(
         name='Triangle Bit Flags', items=mesh_triangle_bit_flags_items, options={'ENUM_FLAG'}
+    )
+
+
+class PSX_PG_bone(PropertyGroup):
+    original_rotation: FloatVectorProperty(
+        name='Original Rotation',
+        size=4,
+        subtype='QUATERNION',
+        default=(0.0, 0.0, 0.0, 0.0),
+        description='The orientation of this bone (in armature space) when it was imported, which is the orientation '
+        'it has in PSK/PSA files.\n\n'
+        'It is used when importing and exporting animations so that they remain compatible with the original '
+        'skeleton, no matter how the bone is oriented in Blender. All zeros means that it has not been recorded, in '
+        'which case the orientation of the bone is used as is',
+    )
+    original_head: FloatVectorProperty(
+        name='Original Head',
+        size=3,
+        subtype='TRANSLATION',
+        default=(0.0, 0.0, 0.0),
+        description='The position of the head of this bone when it was imported, in armature space.\n\n'
+        'Used to restore the bone to its original position',
     )
 
 
@@ -118,7 +141,29 @@ class PskImportMixin:
         name='Bone Length',
         options=set(),
         subtype='DISTANCE',
-        description='Length of the bones',
+        description='Length of the bones that have no child to point at, or of all the bones when keeping the original orientation',
+    )
+    bone_orientation: EnumProperty(
+        name='Bone Orientation',
+        items=bone_orientation_items,
+        default='ALIGN_TO_CHILDREN',
+        options=set(),
+        description='How the imported bones are oriented.\n\n'
+        'The original orientation of the bones is stored in the bones, so animations can still be imported and '
+        'exported against the original skeleton',
+    )
+    should_connect_bones: BoolProperty(
+        name='Connect Bones',
+        default=False,
+        options=set(),
+        description='Connect the bones whose heads are at the tail of their parent.\n\nBlender ignores the translation of connected bones, so animations that move those bones relative to their parents will not play back correctly',
+    )
+    bone_length_mode: EnumProperty(
+        name='Leaf Bone Length',
+        items=bone_length_mode_items,
+        default='AUTOMATIC',
+        options=set(),
+        description='How long the bones that have no children are (e.g., fingertips, toes)',
     )
     should_import_shape_keys: BoolProperty(
         default=True,
@@ -140,7 +185,10 @@ class PskImportMixin:
     )
 
 
-_classes = (PSX_PG_material,)
+_classes = (
+    PSX_PG_material,
+    PSX_PG_bone,
+)
 
 from bpy.utils import register_classes_factory
 
