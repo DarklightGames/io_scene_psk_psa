@@ -639,8 +639,8 @@ def create_psa_export_options(
             assert False, f'Invalid transform source: {pg.transform_source}'
 
     options.scale = transform_source.scale
-    options.forward_axis = pg.forward_axis
-    options.up_axis = pg.up_axis
+    options.forward_axis = transform_source.forward_axis
+    options.up_axis = transform_source.up_axis
     options.sequence_source = pg.sequence_source
     options.should_trim_name_whitespace = pg.should_trim_name_whitespace
 

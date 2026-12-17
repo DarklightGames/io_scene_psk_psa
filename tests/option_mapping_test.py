@@ -170,18 +170,7 @@ def make_psa_export_property_group(transform_source: str):
     )
 
 
-@pytest.mark.parametrize(
-    'transform_source',
-    [
-        pytest.param(
-            'SCENE',
-            marks=pytest.mark.xfail(
-                strict=True, reason='The axes are read from the property group instead of the transform source.'
-            ),
-        ),
-        'CUSTOM',
-    ],
-)
+@pytest.mark.parametrize('transform_source', ['SCENE', 'CUSTOM'])
 def test_psa_build_options(transform_source):
     set_scene_transform()
     pg = make_psa_export_property_group(transform_source)
