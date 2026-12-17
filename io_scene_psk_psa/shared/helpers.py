@@ -293,18 +293,18 @@ def create_psx_bones_from_blender_bones(
         relative_matrix = get_psx_relative_matrix_local(bone)
 
         if bone.parent is not None:
-            # Child bone.
+            # Child bones store their location relative to the parent bone, and the conjugate of their rotation
+            # relative to the parent bone. The location is scaled by the armature object's scale.
             rotation = relative_matrix.to_quaternion().conjugated()
             location = relative_matrix.to_translation()
+            location.x *= armature_object_scale.x
+            location.y *= armature_object_scale.y
+            location.z *= armature_object_scale.z
         else:
+            # Root bones store their world-space location and rotation (which is not conjugated). The world matrix
+            # already includes the armature object's scale.
             location = armature_object_matrix_world @ relative_matrix.to_translation()
-            bone_rotation = relative_matrix.to_quaternion().conjugated()
-            rotation = bone_rotation @ armature_object_matrix_world.to_3x3().to_quaternion()
-            rotation.conjugate()
-
-        location.x *= armature_object_scale.x
-        location.y *= armature_object_scale.y
-        location.z *= armature_object_scale.z
+            rotation = armature_object_matrix_world.to_quaternion() @ relative_matrix.to_quaternion()
 
         # Copy the calculated location and rotation to the bone.
         psx_bone.location = convert_vector_to_vector3(location)
