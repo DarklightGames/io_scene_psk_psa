@@ -124,7 +124,6 @@ def test_overwrite(entry_point, should_overwrite):
         assert sorted(bpy.data.actions.keys()) == sorted(SEQUENCE_NAMES + [x + '.001' for x in SEQUENCE_NAMES])
 
 
-@pytest.mark.xfail(strict=True, reason='The overwritten action has no slot for the armature.')
 @pytest.mark.parametrize('entry_point', ENTRY_POINTS)
 def test_overwrite_an_action_made_for_another_armature(entry_point, armature):
     run_import(entry_point)

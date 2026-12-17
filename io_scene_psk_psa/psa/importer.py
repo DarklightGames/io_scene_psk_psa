@@ -409,10 +409,12 @@ def import_psa(
             action = bpy.data.actions[action_name]
         else:
             action = bpy.data.actions.new(name=action_name)
-            action_slot = action.slots.new('OBJECT', armature_object.name)
 
-        # TODO: Wish there was a better way to do this.
-        action_slot = action.slots[f'OB{armature_object.name}']
+        # An action that is being overwritten may have been made for another object, so it may not have a slot for this
+        # armature object yet.
+        action_slot = action.slots.get(f'OB{armature_object.name}', None)
+        if action_slot is None:
+            action_slot = action.slots.new('OBJECT', armature_object.name)
 
         assert action_slot
 
