@@ -561,12 +561,13 @@ def create_psx_bones(
                         root_bone_location - parent_bone_world_location
                     )
                     root_bone.location = convert_vector_to_vector3(relative_location)
-                    # Convert the root bone rotation to be relative to the parent bone.
+                    # Convert the root bone rotation to be relative to the parent bone. The root bone is now a child
+                    # bone, so it stores the conjugate of its relative rotation, like every other child bone.
                     root_bone_rotation = BpyQuaternion(
                         (root_bone.rotation.w, root_bone.rotation.x, root_bone.rotation.y, root_bone.rotation.z)
                     )
                     relative_rotation = parent_bone_world_rotation.inverted() @ root_bone_rotation
-                    root_bone.rotation = convert_bpy_quaternion_to_psx_quaternion(relative_rotation)
+                    root_bone.rotation = convert_bpy_quaternion_to_psx_quaternion(relative_rotation.conjugated())
                 case _:
                     raise RuntimeError(
                         f'Unhandled parent type ({armature_object.parent_type}) for object {armature_object.name}.\n'
