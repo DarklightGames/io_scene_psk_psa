@@ -338,7 +338,6 @@ def test_active_action_source(armature):
     assert sequence.armature_object == armature
 
 
-@pytest.mark.xfail(strict=True, reason='The collection exporter is not given its collection.')
 def test_collection_exporter(armature, tmp_path):
     collection = bpy.data.collections.new('Export')
     bpy.context.scene.collection.children.link(collection)
