@@ -1,3 +1,5 @@
+from collections.abc import Iterable
+
 from bpy.types import Action, AnimData, Context, Object, PoseBone
 from mathutils import Matrix, Quaternion, Vector
 from psk_psa_py.psa.data import Psa
@@ -56,45 +58,36 @@ class PsaBuildOptions:
 
 
 class PsaExportBone:
-    def __init__(self, pose_bone: PoseBone | None, armature_object: Object | None, scale: Vector):
+    def __init__(
+        self,
+        pose_bone: PoseBone | None,
+        armature_object: Object | None,
+        scale: Vector,
+        attached_to: tuple[Object, PoseBone] | None = None,
+    ):
         self.pose_bone = pose_bone
         self.armature_object = armature_object
+        # The scale applied to the locations of the bones relative to their parents (the armature object's world scale
+        # multiplied by the export scale).
         self.scale = scale
+        # For the root bone of an armature that is parented to a bone of another exported armature, that armature and
+        # bone. The root bone is exported as a child of that bone, as it is in the PSK (see `create_psx_bones`).
+        self.attached_to = attached_to
 
-    @property
-    def is_armature_root_bone(self) -> bool:
-        return self.pose_bone is not None and self.pose_bone.parent is None
 
-    @property
-    def is_attached_to_armature(self) -> bool:
-        return self.get_attached_armature() is not None
-
-    def get_attached_armature(self) -> tuple[Object, PoseBone] | None:
-        if not self.is_armature_root_bone:
-            return None
-        assert self.armature_object is not None
-        match self.armature_object.parent_type:
-            case 'BONE':
-                parent_bone_name = self.armature_object.parent_bone
-                assert self.armature_object.parent is not None
-                parent_armature_object = self.armature_object.parent
-                assert parent_armature_object.pose is not None
-                parent_pose_bone = parent_armature_object.pose.bones.get(parent_bone_name)
-                if parent_pose_bone is None:
-                    return None
-                return (parent_armature_object, parent_pose_bone)
-            case _:
-                return None
-
-    def get_attached_armature_transform(self) -> Matrix:
-        attached_armature, attached_pose_bone = self.get_attached_armature() or (None, None)
-        if attached_armature is None or attached_pose_bone is None:
-            return Matrix.Identity(4)
-        if attached_pose_bone.parent is not None:
-            attached_bone_matrix = get_psx_relative_pose_matrix(attached_pose_bone)
-        else:
-            attached_bone_matrix = attached_armature.matrix_world @ get_psx_pose_matrix(attached_pose_bone)
-        return attached_bone_matrix
+def _get_attached_to(armature_object: Object, armature_objects: Iterable[Object]) -> tuple[Object, PoseBone] | None:
+    """
+    Returns the armature object and pose bone that the armature object's root bone is attached to, if the armature is
+    parented to a bone of another armature that is being exported.
+    """
+    parent = armature_object.parent
+    if armature_object.parent_type != 'BONE' or parent is None or parent not in armature_objects:
+        return None
+    assert parent.pose is not None
+    parent_pose_bone = parent.pose.bones.get(armature_object.parent_bone)
+    if parent_pose_bone is None:
+        return None
+    return parent, parent_pose_bone
 
 
 def _get_pose_bone_location_and_rotation(
@@ -117,19 +110,17 @@ def _get_pose_bone_location_and_rotation(
         location = pose_bone_matrix.to_translation()
         location *= export_bone.scale
         rotation = pose_bone_matrix.to_quaternion().normalized().conjugated()
-    elif export_bone.is_attached_to_armature:
-        # Get the world space matrix of both this bone and the bone that we're attached to,
-        # then calculate a matrix relative to the attached bone.
-        world_matrix = armature_object.matrix_world @ get_psx_pose_matrix(pose_bone)
-        my_parent = armature_object.parent
-        assert my_parent
-        my_parent_bone = armature_object.parent_bone
-        assert my_parent.pose
-        parent_pose_bone = my_parent.pose.bones[my_parent_bone]
-        parent_world_matrix = my_parent.matrix_world @ get_psx_pose_matrix(parent_pose_bone)
-        pose_bone_matrix = parent_world_matrix.inverted() @ world_matrix
-        location = pose_bone_matrix.to_translation()
-        rotation = pose_bone_matrix.to_quaternion().normalized()
+    elif export_bone.attached_to is not None:
+        # The root bone of an attached armature is a child of the bone it is attached to. The relative location is
+        # measured in world units (so neither armature's scale is divided out), like it is in the PSK.
+        parent_armature_object, parent_pose_bone = export_bone.attached_to
+        parent_location, parent_rotation, _ = (
+            parent_armature_object.matrix_world @ get_psx_pose_matrix(parent_pose_bone)
+        ).decompose()
+        world_location, world_rotation, _ = (armature_object.matrix_world @ get_psx_pose_matrix(pose_bone)).decompose()
+        parent_rotation_inverse = parent_rotation.inverted()
+        location = (parent_rotation_inverse @ (world_location - parent_location)) * export_scale
+        rotation = (parent_rotation_inverse @ world_rotation).normalized().conjugated()
     else:
         match export_space:
             case 'ARMATURE':
@@ -298,7 +289,12 @@ def build_psa(context: Context, options: PsaBuildOptions) -> Psa:
             assert bone.bone_name is not None
             pose_bone = bone.armature_object.pose.bones[bone.bone_name]
 
-            export_bones.append(PsaExportBone(pose_bone, bone.armature_object, armature_scales[bone.armature_object]))
+            attached_to = (
+                _get_attached_to(bone.armature_object, armature_objects_for_bones) if pose_bone.parent is None else None
+            )
+            export_bones.append(
+                PsaExportBone(pose_bone, bone.armature_object, armature_scales[bone.armature_object], attached_to)
+            )
 
         match options.sampling_mode:
             case 'INTERPOLATED':
