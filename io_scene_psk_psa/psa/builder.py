@@ -222,7 +222,9 @@ def build_psa(context: Context, options: PsaBuildOptions) -> Psa:
     total_frame_count = sum(_get_sequence_frame_count(x) for x in options.sequences)
     context.window_manager.progress_begin(0, total_frame_count)
 
-    coordinate_system_transform = get_coordinate_system_transform(options.forward_axis, options.up_axis)
+    # The PSK applies the inverse of this transform to its root bone and meshes (see `create_psx_bones`), so the
+    # animations must too.
+    coordinate_system_transform = get_coordinate_system_transform(options.forward_axis, options.up_axis).inverted()
 
     for export_sequence in options.sequences:
         frame_start = export_sequence.nla_state.frame_start
