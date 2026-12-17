@@ -652,7 +652,8 @@ def create_psx_bones(
                 raise RuntimeError('Cannot export to Armature space when multiple armatures are being exported.')
 
             armature_data = typing_cast(Armature, root_bone_armature_object.data)
-            matrix_local = armature_data.bones[root_bone_name].matrix_local
+            # Use the bone's PSK frame, like every other bone (and like the PSA exporter does).
+            matrix_local = get_psx_bone_matrix_local(armature_data.bones[root_bone_name])
             location, rotation, _ = matrix_local.decompose()
             root_bone.location = convert_vector_to_vector3(location)
             root_bone.rotation = convert_bpy_quaternion_to_psx_quaternion(rotation)
