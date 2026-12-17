@@ -100,6 +100,7 @@ class PsaExportBone:
 def _get_pose_bone_location_and_rotation(
     export_bone: PsaExportBone,
     export_space: str,
+    export_scale: float,
     coordinate_system_transform: Matrix,
 ) -> tuple[Vector, Quaternion]:
     """
@@ -142,7 +143,7 @@ def _get_pose_bone_location_and_rotation(
         # The root bone is the only bone that is transformed by the coordinate system transform, since all the other
         # bones are relative to their parents.
         pose_bone_matrix = coordinate_system_transform @ pose_bone_matrix
-        location = pose_bone_matrix.to_translation()
+        location = pose_bone_matrix.to_translation() * export_scale
         rotation = pose_bone_matrix.to_quaternion().normalized()
 
     return location, rotation
@@ -323,7 +324,7 @@ def build_psa(context: Context, options: PsaBuildOptions) -> Psa:
                             context.scene.frame_set(frame=last_frame)
                             for export_bone in export_bones:
                                 location, rotation = _get_pose_bone_location_and_rotation(
-                                    export_bone, options.export_space, coordinate_system_transform
+                                    export_bone, options.export_space, options.scale, coordinate_system_transform
                                 )
                                 last_frame_bone_poses.append((location, rotation))
 
@@ -341,7 +342,7 @@ def build_psa(context: Context, options: PsaBuildOptions) -> Psa:
                             context.scene.frame_set(frame=next_frame)
                             for export_bone in export_bones:
                                 location, rotation = _get_pose_bone_location_and_rotation(
-                                    export_bone, options.export_space, coordinate_system_transform
+                                    export_bone, options.export_space, options.scale, coordinate_system_transform
                                 )
                                 next_frame_bone_poses.append((location, rotation))
 
@@ -364,7 +365,7 @@ def build_psa(context: Context, options: PsaBuildOptions) -> Psa:
 
                     for export_bone in export_bones:
                         location, rotation = _get_pose_bone_location_and_rotation(
-                            export_bone, options.export_space, coordinate_system_transform
+                            export_bone, options.export_space, options.scale, coordinate_system_transform
                         )
                         add_key(location, rotation)
 
