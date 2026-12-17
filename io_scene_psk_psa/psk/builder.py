@@ -363,7 +363,6 @@ def _build_psk(context: Context, input_objects: PskInputObjects, options: PskBui
     assert context.window_manager
 
     armature_objects = list(input_objects.armature_objects)
-    armature_object_tree = ObjectTree(input_objects.armature_objects)
 
     warnings: list[str] = []
     psk = Psk()
@@ -380,6 +379,13 @@ def _build_psk(context: Context, input_objects: PskInputObjects, options: PskBui
     )
 
     psk.bones = [bone.psx_bone for bone in psx_bone_create_result.bones]
+
+    # The meshes are exported relative to the same armature hierarchy as the bones, which leaves out the armatures that
+    # have no bones to export.
+    armature_object_tree = ObjectTree(
+        [x for x in armature_objects if x in psx_bone_create_result.armature_object_root_bone_indices]
+        or armature_objects
+    )
 
     if len(psk.bones) == 0:
         # Add a default root bone if there are no bones to export.
@@ -472,6 +478,16 @@ def _build_psk(context: Context, input_objects: PskInputObjects, options: PskBui
         obj, matrix_world = input_mesh_object.obj, input_mesh_object.matrix_world
         armature_object = get_armature_for_mesh_object(obj)
         should_flip_normals = False
+
+        if (
+            armature_object is not None
+            and len(psx_bone_create_result.bones) > 0
+            and armature_object not in psx_bone_create_result.armature_object_root_bone_indices
+        ):
+            raise RuntimeError(
+                f"Mesh object '{obj.name}' is deformed by armature object '{armature_object.name}', which has no bones "
+                'to export. Check the bone collection filter for this armature.'
+            )
 
         # Material indices
         material_indices = list(_get_material_name_indices(obj, material_names))

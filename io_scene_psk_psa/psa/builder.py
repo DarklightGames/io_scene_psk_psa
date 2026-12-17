@@ -195,6 +195,9 @@ def build_psa(context: Context, options: PsaBuildOptions) -> Psa:
     if len(psa.bones) == 0:
         raise RuntimeError('No bones available for export')
 
+    # The armatures that have bones to export. The others are not part of the skeleton.
+    exported_armature_objects = {x.armature_object for x in psx_bone_create_result.bones}
+
     # Add prefixes and suffixes to the names of the export sequences and, optionally, trim whitespace.
     for export_sequence in options.sequences:
         export_sequence.name = get_export_sequence_name(
@@ -297,7 +300,7 @@ def build_psa(context: Context, options: PsaBuildOptions) -> Psa:
             pose_bone = bone.armature_object.pose.bones[bone.bone_name]
 
             attached_to = (
-                _get_attached_to(bone.armature_object, armature_objects_for_bones) if pose_bone.parent is None else None
+                _get_attached_to(bone.armature_object, exported_armature_objects) if pose_bone.parent is None else None
             )
             export_bones.append(
                 PsaExportBone(pose_bone, bone.armature_object, armature_scales[bone.armature_object], attached_to)

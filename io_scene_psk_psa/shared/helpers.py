@@ -451,29 +451,6 @@ def create_psx_bones(
     if bone_collection_indices is None:
         bone_collection_indices = []
 
-    armature_tree = ObjectTree(armature_objects)
-
-    if len(armature_tree.root_nodes) >= 2:
-        root_bone_names = []
-        for root_node in armature_tree.root_nodes:
-            root_bone_names.append(root_node.object.name)
-        raise RuntimeError(
-            f'Multiple root armature objects were found: {root_bone_names}.\n'
-            'Only one root armature object is allowed.\n'
-            'To use multiple armature objects, parent them to one another in a hierarchy using Bone parenting.'
-        )
-
-    # Process the armatures in hierarchy order, so that the first bone is the root of the skeleton and every armature
-    # comes after the armature that it is attached to.
-    armature_objects = list(armature_tree.objects_iterator())
-
-    # TODO: confirm this to be working with non-bone parented armature hierarchies.
-
-    total_bone_count = 0
-    for armature_object in filter(lambda x: x.data is not None, armature_objects):
-        armature_data = typing_cast(Armature, armature_object.data)
-        total_bone_count += len(armature_data.bones)
-
     # Store the bone names to be exported for each armature object.
     armature_object_bone_names: dict[Object, list[str]] = dict()
     for armature_object in armature_objects:
@@ -495,6 +472,31 @@ def create_psx_bones(
                 assert False, f'Invalid primary key: {bone_collection_primary_key}'
         bone_names = get_export_bone_names(armature_object, bone_filter_mode, armature_bone_collection_indices)
         armature_object_bone_names[armature_object] = bone_names
+
+    # Armatures that have no bones to export (e.g., because of the bone collection filter) are left out of the skeleton
+    # entirely, so that they neither count as root armatures nor break the chain of attached armatures.
+    armature_tree = ObjectTree(x for x in armature_objects if armature_object_bone_names[x])
+
+    if len(armature_tree.root_nodes) >= 2:
+        root_bone_names = []
+        for root_node in armature_tree.root_nodes:
+            root_bone_names.append(root_node.object.name)
+        raise RuntimeError(
+            f'Multiple root armature objects were found: {root_bone_names}.\n'
+            'Only one root armature object is allowed.\n'
+            'To use multiple armature objects, parent them to one another in a hierarchy using Bone parenting.'
+        )
+
+    # Process the armatures in hierarchy order, so that the first bone is the root of the skeleton and every armature
+    # comes after the armature that it is attached to.
+    armature_objects = list(armature_tree.objects_iterator())
+
+    # TODO: confirm this to be working with non-bone parented armature hierarchies.
+
+    total_bone_count = 0
+    for armature_object in filter(lambda x: x.data is not None, armature_objects):
+        armature_data = typing_cast(Armature, armature_object.data)
+        total_bone_count += len(armature_data.bones)
 
     # Store the index of the root bone for each armature object.
     # We will need this later to correctly assign vertex weights.
