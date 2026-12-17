@@ -657,6 +657,10 @@ def create_psx_bones(
             # Use the bone's PSK frame, like every other bone (and like the PSA exporter does).
             matrix_local = get_psx_bone_matrix_local(armature_data.bones[root_bone_name])
             location, rotation, _ = matrix_local.decompose()
+            # The space is relative to the location and rotation of the armature object, but not its scale, which is
+            # kept, like it is for the other bones and the meshes.
+            _, _, armature_object_scale = root_bone_armature_object.matrix_world.decompose()
+            location = Matrix.Diagonal(armature_object_scale) @ location
             root_bone.location = convert_vector_to_vector3(location)
             root_bone.rotation = convert_bpy_quaternion_to_psx_quaternion(rotation)
         case 'ROOT':
