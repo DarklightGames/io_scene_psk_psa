@@ -463,6 +463,10 @@ def create_psx_bones(
             'To use multiple armature objects, parent them to one another in a hierarchy using Bone parenting.'
         )
 
+    # Process the armatures in hierarchy order, so that the first bone is the root of the skeleton and every armature
+    # comes after the armature that it is attached to.
+    armature_objects = list(armature_tree.objects_iterator())
+
     # TODO: confirm this to be working with non-bone parented armature hierarchies.
 
     total_bone_count = 0
