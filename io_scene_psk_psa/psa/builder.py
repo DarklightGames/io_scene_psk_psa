@@ -98,55 +98,52 @@ class PsaExportBone:
 
 
 def _get_pose_bone_location_and_rotation(
-    pose_bone: PoseBone,
-    armature_object: Object,
     export_bone: PsaExportBone,
     export_space: str,
-    scale: Vector,
     coordinate_system_transform: Matrix,
 ) -> tuple[Vector, Quaternion]:
+    """
+    Returns the location and rotation of the bone in the current pose, using the same conventions as the bones of the
+    PSK (see `create_psx_bones`): the root bone has its location and rotation in the export space, and every other bone
+    has its location relative to its parent and the conjugate of its rotation relative to its parent.
+    """
+    pose_bone = export_bone.pose_bone
+    armature_object = export_bone.armature_object
+    assert pose_bone is not None and armature_object is not None
+
     if pose_bone.parent is not None:
         pose_bone_matrix = get_psx_relative_pose_matrix(pose_bone)
+        location = pose_bone_matrix.to_translation()
+        location *= export_bone.scale
+        rotation = pose_bone_matrix.to_quaternion().normalized().conjugated()
+    elif export_bone.is_attached_to_armature:
+        # Get the world space matrix of both this bone and the bone that we're attached to,
+        # then calculate a matrix relative to the attached bone.
+        world_matrix = armature_object.matrix_world @ get_psx_pose_matrix(pose_bone)
+        my_parent = armature_object.parent
+        assert my_parent
+        my_parent_bone = armature_object.parent_bone
+        assert my_parent.pose
+        parent_pose_bone = my_parent.pose.bones[my_parent_bone]
+        parent_world_matrix = my_parent.matrix_world @ get_psx_pose_matrix(parent_pose_bone)
+        pose_bone_matrix = parent_world_matrix.inverted() @ world_matrix
+        location = pose_bone_matrix.to_translation()
+        rotation = pose_bone_matrix.to_quaternion().normalized()
     else:
-        # Root bone
-        # Get the bone's pose matrix and transform it into the export space.
-        # In the case of an 'ARMATURE' export space, this will be the inverse of armature object's world matrix.
-        # Otherwise, it will be the identity matrix.
-
-        if export_bone.is_attached_to_armature:
-            # Get the world space matrix of both this bone and the bone that we're attached to,
-            # then calculate a matrix relative to the attached bone.
-            world_matrix = armature_object.matrix_world @ get_psx_pose_matrix(pose_bone)
-            assert export_bone.armature_object
-            my_parent = export_bone.armature_object.parent
-            assert my_parent
-            my_parent_bone = export_bone.armature_object.parent_bone
-            assert my_parent.pose
-            parent_pose_bone = my_parent.pose.bones[my_parent_bone]
-            parent_world_matrix = my_parent.matrix_world @ get_psx_pose_matrix(parent_pose_bone)
-            pose_bone_matrix = parent_world_matrix.inverted() @ world_matrix
-        else:
-            match export_space:
-                case 'ARMATURE':
-                    pose_bone_matrix = get_psx_pose_matrix(pose_bone)
-                case 'WORLD':
-                    pose_bone_matrix = armature_object.matrix_world @ get_psx_pose_matrix(pose_bone)
-                case 'ROOT':
-                    pose_bone_matrix = Matrix.Identity(4)
-                case _:
-                    assert False, f'Invalid export space: {export_space}'
-            # The root bone is the only bone that should be transformed by the coordinate system transform, since all
-            # other bones are relative to their parent bones.
-            pose_bone_matrix = coordinate_system_transform @ pose_bone_matrix
-
-    location = pose_bone_matrix.to_translation()
-    rotation = pose_bone_matrix.to_quaternion().normalized()
-
-    if pose_bone.parent is not None:
-        # Don't apply scale to the root bone of armatures if we have a false root.
-        # TODO: probably remove this?
-        location *= scale
-        rotation.conjugate()
+        match export_space:
+            case 'ARMATURE':
+                pose_bone_matrix = get_psx_pose_matrix(pose_bone)
+            case 'WORLD':
+                pose_bone_matrix = armature_object.matrix_world @ get_psx_pose_matrix(pose_bone)
+            case 'ROOT':
+                pose_bone_matrix = Matrix.Identity(4)
+            case _:
+                assert False, f'Invalid export space: {export_space}'
+        # The root bone is the only bone that is transformed by the coordinate system transform, since all the other
+        # bones are relative to their parents.
+        pose_bone_matrix = coordinate_system_transform @ pose_bone_matrix
+        location = pose_bone_matrix.to_translation()
+        rotation = pose_bone_matrix.to_quaternion().normalized()
 
     return location, rotation
 
@@ -324,12 +321,7 @@ def build_psa(context: Context, options: PsaBuildOptions) -> Psa:
                             context.scene.frame_set(frame=last_frame)
                             for export_bone in export_bones:
                                 location, rotation = _get_pose_bone_location_and_rotation(
-                                    export_bone.pose_bone,
-                                    export_bone.armature_object,
-                                    export_bone,
-                                    options.export_space,
-                                    export_bone.scale,
-                                    coordinate_system_transform=coordinate_system_transform,
+                                    export_bone, options.export_space, coordinate_system_transform
                                 )
                                 last_frame_bone_poses.append((location, rotation))
 
@@ -347,12 +339,7 @@ def build_psa(context: Context, options: PsaBuildOptions) -> Psa:
                             context.scene.frame_set(frame=next_frame)
                             for export_bone in export_bones:
                                 location, rotation = _get_pose_bone_location_and_rotation(
-                                    pose_bone=export_bone.pose_bone,
-                                    armature_object=export_bone.armature_object,
-                                    export_bone=export_bone,
-                                    export_space=options.export_space,
-                                    scale=export_bone.scale,
-                                    coordinate_system_transform=coordinate_system_transform,
+                                    export_bone, options.export_space, coordinate_system_transform
                                 )
                                 next_frame_bone_poses.append((location, rotation))
 
@@ -375,12 +362,7 @@ def build_psa(context: Context, options: PsaBuildOptions) -> Psa:
 
                     for export_bone in export_bones:
                         location, rotation = _get_pose_bone_location_and_rotation(
-                            pose_bone=export_bone.pose_bone,
-                            armature_object=export_bone.armature_object,
-                            export_bone=export_bone,
-                            export_space=options.export_space,
-                            scale=export_bone.scale,
-                            coordinate_system_transform=coordinate_system_transform,
+                            export_bone, options.export_space, coordinate_system_transform
                         )
                         add_key(location, rotation)
 
