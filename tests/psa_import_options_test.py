@@ -287,12 +287,7 @@ def test_config_file_removes_tracks(entry_point, psa_with_config):
     assert has_tracks(equip, ROTATED_BONE_NAME) == (True, True)
 
 
-@pytest.mark.parametrize(
-    'entry_point',
-    entry_points_with_known_bug(
-        ['import_file', 'drag_and_drop'], '`should_use_config_file` is not mapped onto the import options.'
-    ),
-)
+@pytest.mark.parametrize('entry_point', ENTRY_POINTS)
 def test_config_file_is_ignored_when_disabled(entry_point, psa_with_config):
     run_import(entry_point, filepath=psa_with_config, should_use_config_file=False)
 

@@ -194,6 +194,7 @@ def psa_import_options_from_property_group(pg: PsaImportMixin, sequence_names: I
     options.should_stash = pg.should_stash
     options.action_name_prefix = pg.action_name_prefix if pg.should_use_action_name_prefix else ''
     options.should_overwrite = pg.should_overwrite
+    options.should_use_config_file = pg.should_use_config_file
     options.should_write_metadata = pg.should_write_metadata
     options.should_write_keyframes = pg.should_write_keyframes
     options.should_write_scale_keys = pg.should_write_scale_keys

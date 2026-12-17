@@ -103,7 +103,6 @@ def assert_psa_import_options_match(options: PsaImportOptions, pg: RecordingProp
                 assert value is pg._values.get(name), f'`PsaImportOptions.{name}` is not set from its property.'
 
 
-@pytest.mark.xfail(strict=True, reason='`should_use_config_file` is not mapped onto the import options.')
 def test_psa_import_options():
     from io_scene_psk_psa.psa.import_.properties import PsaImportMixin
 
