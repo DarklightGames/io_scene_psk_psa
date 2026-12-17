@@ -343,7 +343,23 @@ def _build_weights_numpy(
 
 
 def build_psk(context: Context, input_objects: PskInputObjects, options: PskBuildOptions) -> PskBuildResult:
+    # Force the armatures into the rest position while building, since the bind pose is the rest pose. This must happen
+    # before the bones are created: an armature that is parented to a bone of another armature is moved by the pose of
+    # that bone, so its world matrix is only the rest one when the parent armature is in the rest position too.
+    original_pose_positions = {x: typing_cast(Armature, x.data).pose_position for x in input_objects.armature_objects}
+    for armature_object in original_pose_positions:
+        typing_cast(Armature, armature_object.data).pose_position = 'REST'
+    assert context.view_layer
+    context.view_layer.update()
+    try:
+        return _build_psk(context, input_objects, options)
+    finally:
+        for armature_object, pose_position in original_pose_positions.items():
+            typing_cast(Armature, armature_object.data).pose_position = pose_position
+        context.view_layer.update()
 
+
+def _build_psk(context: Context, input_objects: PskInputObjects, options: PskBuildOptions) -> PskBuildResult:
     assert context.window_manager
 
     armature_objects = list(input_objects.armature_objects)
@@ -447,13 +463,6 @@ def build_psk(context: Context, input_objects: PskInputObjects, options: PskBuil
         armature_mesh_export_space_matrices[armature_node.object] = _get_mesh_export_space_matrix(
             armature_node, options.export_space
         )
-
-    # Temporarily force the armature into the rest position.
-    # The original pose position setting will be restored at the end.
-    original_armature_object_pose_positions = {a: a.data.pose_position for a in armature_objects}
-    for armature_object in armature_objects:
-        armature_data = typing_cast(Armature, armature_object.data)
-        armature_data.pose_position = 'REST'
 
     material_names = [m.name if m is not None else 'None' for m in materials]
 
@@ -633,11 +642,6 @@ def build_psk(context: Context, input_objects: PskInputObjects, options: PskBuil
             del mesh_data
 
         context.window_manager.progress_update(object_index)
-
-    # Restore the original pose position of the armature objects.
-    for armature_object, pose_position in original_armature_object_pose_positions.items():
-        armature_data = typing_cast(Armature, armature_object.data)
-        armature_data.pose_position = pose_position
 
     # https://github.com/DarklightGames/io_scene_psk_psa/issues/129.
     psk.sort_and_normalize_weights()
