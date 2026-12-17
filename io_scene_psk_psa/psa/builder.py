@@ -124,10 +124,17 @@ def _get_pose_bone_location_and_rotation(
     else:
         match export_space:
             case 'ARMATURE':
-                pose_bone_matrix = get_psx_pose_matrix(pose_bone)
+                # Relative to the location and rotation of the armature object, but not its scale, which is kept, like
+                # it is for the bones of the PSK.
+                armature_location, armature_rotation, _ = armature_object.matrix_world.decompose()
+                armature_space_matrix = Matrix.Translation(armature_location) @ armature_rotation.to_matrix().to_4x4()
+                pose_bone_matrix = (
+                    armature_space_matrix.inverted() @ armature_object.matrix_world @ get_psx_pose_matrix(pose_bone)
+                )
             case 'WORLD':
                 pose_bone_matrix = armature_object.matrix_world @ get_psx_pose_matrix(pose_bone)
             case 'ROOT':
+                # In the space of the root bone, the root bone is always at the origin, so its own motion is dropped.
                 pose_bone_matrix = Matrix.Identity(4)
             case _:
                 assert False, f'Invalid export space: {export_space}'
