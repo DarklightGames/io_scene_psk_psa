@@ -527,7 +527,7 @@ def import_psa(
             if options.should_convert_to_samples:
                 # Bake the curve to samples.
                 for fcurve in channelbag.fcurves:
-                    fcurve.convert_to_samples(start=0, end=sequence.frame_count)
+                    fcurve.convert_to_samples(start=0, end=target_frame_count)
 
         # Write meta-data.
         if options.should_write_metadata:

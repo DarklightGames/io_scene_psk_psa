@@ -213,7 +213,6 @@ def test_convert_to_samples(entry_point):
     assert len(fcurve.sampled_points) == 15
 
 
-@pytest.mark.xfail(strict=True, reason='Only the original frame count is converted to samples.')
 def test_convert_to_samples_after_resampling():
     run_import('import_all', should_convert_to_samples=True, fps_source='CUSTOM', fps_custom=60.0)
 
