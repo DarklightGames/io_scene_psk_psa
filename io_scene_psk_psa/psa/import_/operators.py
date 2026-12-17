@@ -246,28 +246,11 @@ class PSA_OT_import_all(Operator, PsaImportMixin):
         return psa_import_poll(cls, context)
 
     def execute(self, context):
-        options = PsaImportOptions(
-            action_name_prefix=self.action_name_prefix,
-            bone_mapping=BoneMapping(is_case_sensitive=self.bone_mapping_is_case_sensitive),
-            should_trim_name_whitespace=self.should_trim_name_whitespace,
-            fps_custom=self.fps_custom,
-            fps_source=self.fps_source,
-            should_convert_to_samples=self.should_convert_to_samples,
-            should_overwrite=self.should_overwrite,
-            should_stash=self.should_stash,
-            should_use_config_file=self.should_use_config_file,
-            should_use_fake_user=self.should_use_fake_user,
-            should_write_keyframes=self.should_write_keyframes,
-            should_write_metadata=self.should_write_metadata,
-            should_write_scale_keys=self.should_write_scale_keys,
-            translation_scale=self.translation_scale,
-        )
-
         assert context.view_layer
         assert context.view_layer.objects.active
         try:
             with PsaReader.from_path(self.filepath) as psa_reader:
-                options.sequence_names = list(psa_reader.sequences.keys())
+                options = psa_import_options_from_property_group(self, psa_reader.sequences.keys())
                 result = _import_psa(context, options, psa_reader, self.filepath, context.view_layer.objects.active)
         except RuntimeError as e:
             self.report({'ERROR'}, f'Failed to import "{self.filepath}": {e}')

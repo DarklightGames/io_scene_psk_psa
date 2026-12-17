@@ -44,14 +44,6 @@ DEFAULT_PROPERTIES = {
 ENTRY_POINTS = ['import_all', 'import_file', 'drag_and_drop']
 
 
-def entry_points_with_known_bug(failing_entry_points: list[str], reason: str) -> list:
-    """The entry points, with the ones that have a known bug marked as expected failures."""
-    return [
-        pytest.param(x, marks=pytest.mark.xfail(strict=True, reason=reason)) if x in failing_entry_points else x
-        for x in ENTRY_POINTS
-    ]
-
-
 def run_import(entry_point: str, filepath: str = BROADSWORD_PSA_FILEPATH, **properties):
     properties = {**DEFAULT_PROPERTIES, **properties}
     match entry_point:
@@ -110,10 +102,7 @@ def test_action_name_prefix(entry_point):
     assert sorted(bpy.data.actions.keys()) == ['P_' + x for x in SEQUENCE_NAMES]
 
 
-@pytest.mark.parametrize(
-    'entry_point',
-    entry_points_with_known_bug(['import_all'], 'Import All applies the prefix even when it is disabled.'),
-)
+@pytest.mark.parametrize('entry_point', ENTRY_POINTS)
 def test_action_name_prefix_is_ignored_when_disabled(entry_point):
     run_import(entry_point, should_use_action_name_prefix=False, action_name_prefix='P_')
     assert sorted(bpy.data.actions.keys()) == SEQUENCE_NAMES
