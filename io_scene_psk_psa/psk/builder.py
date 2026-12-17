@@ -51,7 +51,6 @@ def _get_mesh_export_space_matrix(node: ObjectNode | None, export_space: str) ->
     if node is None:
         return Matrix.Identity(4)
 
-    armature_object = node.object
     root_armature_object = node.root.object
 
     def get_object_space_matrix(obj: Object) -> Matrix:
@@ -59,21 +58,21 @@ def _get_mesh_export_space_matrix(node: ObjectNode | None, export_space: str) ->
         # We neutralize the scale here because the scale is already applied to the mesh objects implicitly.
         return Matrix.Translation(translation) @ rotation.to_matrix().to_4x4()
 
-    armature_space_matrix = get_object_space_matrix(armature_object)
+    # The bones of every armature in the hierarchy are exported relative to the root armature, so the meshes are too,
+    # whichever armature they are bound to.
     root_armature_space_matrix = get_object_space_matrix(root_armature_object)
-    relative_matrix = root_armature_space_matrix @ armature_space_matrix.inverted()
 
     match export_space:
         case 'WORLD':
             return Matrix.Identity(4)
         case 'ARMATURE':
-            return (armature_space_matrix @ relative_matrix).inverted()
+            return root_armature_space_matrix.inverted()
         case 'ROOT':
             root_armature_data = typing_cast(Armature, root_armature_object.data)
             if len(root_armature_data.bones) == 0:
                 raise RuntimeError(f'Armature {root_armature_data.name} has no bones')
             root_bone_matrix = get_psx_bone_matrix_local(root_armature_data.bones[0])
-            return (armature_space_matrix @ relative_matrix @ root_bone_matrix).inverted()
+            return (root_armature_space_matrix @ root_bone_matrix).inverted()
         case _:
             assert False, f'Invalid export space: {export_space}'
 
