@@ -293,18 +293,18 @@ def create_psx_bones_from_blender_bones(
         relative_matrix = get_psx_relative_matrix_local(bone)
 
         if bone.parent is not None:
-            # Child bone.
+            # Child bones store their location relative to the parent bone, and the conjugate of their rotation
+            # relative to the parent bone. The location is scaled by the armature object's scale.
             rotation = relative_matrix.to_quaternion().conjugated()
             location = relative_matrix.to_translation()
+            location.x *= armature_object_scale.x
+            location.y *= armature_object_scale.y
+            location.z *= armature_object_scale.z
         else:
+            # Root bones store their world-space location and rotation (which is not conjugated). The world matrix
+            # already includes the armature object's scale.
             location = armature_object_matrix_world @ relative_matrix.to_translation()
-            bone_rotation = relative_matrix.to_quaternion().conjugated()
-            rotation = bone_rotation @ armature_object_matrix_world.to_3x3().to_quaternion()
-            rotation.conjugate()
-
-        location.x *= armature_object_scale.x
-        location.y *= armature_object_scale.y
-        location.z *= armature_object_scale.z
+            rotation = armature_object_matrix_world.to_quaternion() @ relative_matrix.to_quaternion()
 
         # Copy the calculated location and rotation to the bone.
         psx_bone.location = convert_vector_to_vector3(location)
@@ -451,25 +451,6 @@ def create_psx_bones(
     if bone_collection_indices is None:
         bone_collection_indices = []
 
-    armature_tree = ObjectTree(armature_objects)
-
-    if len(armature_tree.root_nodes) >= 2:
-        root_bone_names = []
-        for root_node in armature_tree.root_nodes:
-            root_bone_names.append(root_node.object.name)
-        raise RuntimeError(
-            f'Multiple root armature objects were found: {root_bone_names}.\n'
-            'Only one root armature object is allowed.\n'
-            'To use multiple armature objects, parent them to one another in a hierarchy using Bone parenting.'
-        )
-
-    # TODO: confirm this to be working with non-bone parented armature hierarchies.
-
-    total_bone_count = 0
-    for armature_object in filter(lambda x: x.data is not None, armature_objects):
-        armature_data = typing_cast(Armature, armature_object.data)
-        total_bone_count += len(armature_data.bones)
-
     # Store the bone names to be exported for each armature object.
     armature_object_bone_names: dict[Object, list[str]] = dict()
     for armature_object in armature_objects:
@@ -491,6 +472,31 @@ def create_psx_bones(
                 assert False, f'Invalid primary key: {bone_collection_primary_key}'
         bone_names = get_export_bone_names(armature_object, bone_filter_mode, armature_bone_collection_indices)
         armature_object_bone_names[armature_object] = bone_names
+
+    # Armatures that have no bones to export (e.g., because of the bone collection filter) are left out of the skeleton
+    # entirely, so that they neither count as root armatures nor break the chain of attached armatures.
+    armature_tree = ObjectTree(x for x in armature_objects if armature_object_bone_names[x])
+
+    if len(armature_tree.root_nodes) >= 2:
+        root_bone_names = []
+        for root_node in armature_tree.root_nodes:
+            root_bone_names.append(root_node.object.name)
+        raise RuntimeError(
+            f'Multiple root armature objects were found: {root_bone_names}.\n'
+            'Only one root armature object is allowed.\n'
+            'To use multiple armature objects, parent them to one another in a hierarchy using Bone parenting.'
+        )
+
+    # Process the armatures in hierarchy order, so that the first bone is the root of the skeleton and every armature
+    # comes after the armature that it is attached to.
+    armature_objects = list(armature_tree.objects_iterator())
+
+    # TODO: confirm this to be working with non-bone parented armature hierarchies.
+
+    total_bone_count = 0
+    for armature_object in filter(lambda x: x.data is not None, armature_objects):
+        armature_data = typing_cast(Armature, armature_object.data)
+        total_bone_count += len(armature_data.bones)
 
     # Store the index of the root bone for each armature object.
     # We will need this later to correctly assign vertex weights.
@@ -557,12 +563,13 @@ def create_psx_bones(
                         root_bone_location - parent_bone_world_location
                     )
                     root_bone.location = convert_vector_to_vector3(relative_location)
-                    # Convert the root bone rotation to be relative to the parent bone.
+                    # Convert the root bone rotation to be relative to the parent bone. The root bone is now a child
+                    # bone, so it stores the conjugate of its relative rotation, like every other child bone.
                     root_bone_rotation = BpyQuaternion(
                         (root_bone.rotation.w, root_bone.rotation.x, root_bone.rotation.y, root_bone.rotation.z)
                     )
                     relative_rotation = parent_bone_world_rotation.inverted() @ root_bone_rotation
-                    root_bone.rotation = convert_bpy_quaternion_to_psx_quaternion(relative_rotation)
+                    root_bone.rotation = convert_bpy_quaternion_to_psx_quaternion(relative_rotation.conjugated())
                 case _:
                     raise RuntimeError(
                         f'Unhandled parent type ({armature_object.parent_type}) for object {armature_object.name}.\n'
@@ -647,8 +654,13 @@ def create_psx_bones(
                 raise RuntimeError('Cannot export to Armature space when multiple armatures are being exported.')
 
             armature_data = typing_cast(Armature, root_bone_armature_object.data)
-            matrix_local = armature_data.bones[root_bone_name].matrix_local
+            # Use the bone's PSK frame, like every other bone (and like the PSA exporter does).
+            matrix_local = get_psx_bone_matrix_local(armature_data.bones[root_bone_name])
             location, rotation, _ = matrix_local.decompose()
+            # The space is relative to the location and rotation of the armature object, but not its scale, which is
+            # kept, like it is for the other bones and the meshes.
+            _, _, armature_object_scale = root_bone_armature_object.matrix_world.decompose()
+            location = Matrix.Diagonal(armature_object_scale) @ location
             root_bone.location = convert_vector_to_vector3(location)
             root_bone.rotation = convert_bpy_quaternion_to_psx_quaternion(rotation)
         case 'ROOT':

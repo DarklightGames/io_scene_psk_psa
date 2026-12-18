@@ -51,7 +51,6 @@ def _get_mesh_export_space_matrix(node: ObjectNode | None, export_space: str) ->
     if node is None:
         return Matrix.Identity(4)
 
-    armature_object = node.object
     root_armature_object = node.root.object
 
     def get_object_space_matrix(obj: Object) -> Matrix:
@@ -59,21 +58,21 @@ def _get_mesh_export_space_matrix(node: ObjectNode | None, export_space: str) ->
         # We neutralize the scale here because the scale is already applied to the mesh objects implicitly.
         return Matrix.Translation(translation) @ rotation.to_matrix().to_4x4()
 
-    armature_space_matrix = get_object_space_matrix(armature_object)
+    # The bones of every armature in the hierarchy are exported relative to the root armature, so the meshes are too,
+    # whichever armature they are bound to.
     root_armature_space_matrix = get_object_space_matrix(root_armature_object)
-    relative_matrix = root_armature_space_matrix @ armature_space_matrix.inverted()
 
     match export_space:
         case 'WORLD':
             return Matrix.Identity(4)
         case 'ARMATURE':
-            return (armature_space_matrix @ relative_matrix).inverted()
+            return root_armature_space_matrix.inverted()
         case 'ROOT':
             root_armature_data = typing_cast(Armature, root_armature_object.data)
             if len(root_armature_data.bones) == 0:
                 raise RuntimeError(f'Armature {root_armature_data.name} has no bones')
             root_bone_matrix = get_psx_bone_matrix_local(root_armature_data.bones[0])
-            return (armature_space_matrix @ relative_matrix @ root_bone_matrix).inverted()
+            return (root_armature_space_matrix @ root_bone_matrix).inverted()
         case _:
             assert False, f'Invalid export space: {export_space}'
 
@@ -344,11 +343,26 @@ def _build_weights_numpy(
 
 
 def build_psk(context: Context, input_objects: PskInputObjects, options: PskBuildOptions) -> PskBuildResult:
+    # Force the armatures into the rest position while building, since the bind pose is the rest pose. This must happen
+    # before the bones are created: an armature that is parented to a bone of another armature is moved by the pose of
+    # that bone, so its world matrix is only the rest one when the parent armature is in the rest position too.
+    original_pose_positions = {x: typing_cast(Armature, x.data).pose_position for x in input_objects.armature_objects}
+    for armature_object in original_pose_positions:
+        typing_cast(Armature, armature_object.data).pose_position = 'REST'
+    assert context.view_layer
+    context.view_layer.update()
+    try:
+        return _build_psk(context, input_objects, options)
+    finally:
+        for armature_object, pose_position in original_pose_positions.items():
+            typing_cast(Armature, armature_object.data).pose_position = pose_position
+        context.view_layer.update()
 
+
+def _build_psk(context: Context, input_objects: PskInputObjects, options: PskBuildOptions) -> PskBuildResult:
     assert context.window_manager
 
     armature_objects = list(input_objects.armature_objects)
-    armature_object_tree = ObjectTree(input_objects.armature_objects)
 
     warnings: list[str] = []
     psk = Psk()
@@ -365,6 +379,13 @@ def build_psk(context: Context, input_objects: PskInputObjects, options: PskBuil
     )
 
     psk.bones = [bone.psx_bone for bone in psx_bone_create_result.bones]
+
+    # The meshes are exported relative to the same armature hierarchy as the bones, which leaves out the armatures that
+    # have no bones to export.
+    armature_object_tree = ObjectTree(
+        [x for x in armature_objects if x in psx_bone_create_result.armature_object_root_bone_indices]
+        or armature_objects
+    )
 
     if len(psk.bones) == 0:
         # Add a default root bone if there are no bones to export.
@@ -449,13 +470,6 @@ def build_psk(context: Context, input_objects: PskInputObjects, options: PskBuil
             armature_node, options.export_space
         )
 
-    # Temporarily force the armature into the rest position.
-    # The original pose position setting will be restored at the end.
-    original_armature_object_pose_positions = {a: a.data.pose_position for a in armature_objects}
-    for armature_object in armature_objects:
-        armature_data = typing_cast(Armature, armature_object.data)
-        armature_data.pose_position = 'REST'
-
     material_names = [m.name if m is not None else 'None' for m in materials]
 
     scale_matrix = Matrix.Scale(options.scale, 4)
@@ -464,6 +478,16 @@ def build_psk(context: Context, input_objects: PskInputObjects, options: PskBuil
         obj, matrix_world = input_mesh_object.obj, input_mesh_object.matrix_world
         armature_object = get_armature_for_mesh_object(obj)
         should_flip_normals = False
+
+        if (
+            armature_object is not None
+            and len(psx_bone_create_result.bones) > 0
+            and armature_object not in psx_bone_create_result.armature_object_root_bone_indices
+        ):
+            raise RuntimeError(
+                f"Mesh object '{obj.name}' is deformed by armature object '{armature_object.name}', which has no bones "
+                'to export. Check the bone collection filter for this armature.'
+            )
 
         # Material indices
         material_indices = list(_get_material_name_indices(obj, material_names))
@@ -634,11 +658,6 @@ def build_psk(context: Context, input_objects: PskInputObjects, options: PskBuil
             del mesh_data
 
         context.window_manager.progress_update(object_index)
-
-    # Restore the original pose position of the armature objects.
-    for armature_object, pose_position in original_armature_object_pose_positions.items():
-        armature_data = typing_cast(Armature, armature_object.data)
-        armature_data.pose_position = pose_position
 
     # https://github.com/DarklightGames/io_scene_psk_psa/issues/129.
     psk.sort_and_normalize_weights()

@@ -16,10 +16,21 @@ class DfsObject:
     Represents an object in a depth-first search.
     """
 
-    def __init__(self, obj: Object, instance_objects: list[Object], matrix_world: Matrix):
+    def __init__(self, obj: Object, instance_objects: list[Object], instance_matrix_world: Matrix):
         self.obj = obj
         self.instance_objects = instance_objects
-        self.matrix_world = matrix_world
+        # The world matrix of the collection instance that the object is in (the identity if it is not in one).
+        self.instance_matrix_world = instance_matrix_world
+
+    @property
+    def matrix_world(self) -> Matrix:
+        """
+        The world matrix of the object, taking the collection instances it is in into account.
+
+        This is read from the object when requested rather than when the object is found, since it can change in
+        between (e.g., when the exporter puts the armature that the object is parented to into its rest position).
+        """
+        return self.instance_matrix_world @ self.obj.matrix_world
 
     @property
     def is_visible(self) -> bool:
@@ -130,7 +141,7 @@ def _dfs_collection_objects_recursive(
             )
         else:
             # Object is not an instance, yield it.
-            yield DfsObject(obj, instance_objects, matrix_world @ obj.matrix_world)
+            yield DfsObject(obj, instance_objects, matrix_world)
             visited.add(visited_pair)
 
 
