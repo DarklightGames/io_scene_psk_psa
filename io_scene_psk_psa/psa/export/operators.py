@@ -303,10 +303,14 @@ class PSA_OT_export_collection(Operator, ExportHelper, PsaExportMixin):
     filepath: StringProperty(
         name='File Path', description='File path used for exporting the PSA file', maxlen=1024, default=''
     )
+    # Set by Blender when the operator is run as a collection exporter.
+    collection: StringProperty(options={'HIDDEN'})
 
     def execute(self, context: Context):
-        # TODO: get the armature objects from the collection export operator
-        collection = get_collection_from_context(context)
+        if self.collection:
+            collection = bpy.data.collections.get(self.collection, None)
+        else:
+            collection = get_collection_from_context(context)
         if collection is None:
             self.report({'ERROR'}, 'No collection found for export')
             return {'CANCELLED'}
@@ -635,8 +639,8 @@ def create_psa_export_options(
             assert False, f'Invalid transform source: {pg.transform_source}'
 
     options.scale = transform_source.scale
-    options.forward_axis = pg.forward_axis
-    options.up_axis = pg.up_axis
+    options.forward_axis = transform_source.forward_axis
+    options.up_axis = transform_source.up_axis
     options.sequence_source = pg.sequence_source
     options.should_trim_name_whitespace = pg.should_trim_name_whitespace
 
