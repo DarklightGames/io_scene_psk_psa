@@ -15,11 +15,6 @@ from ...shared.types import (
     trim_name_whitespace_property,
 )
 
-object_eval_state_items = (
-    ('EVALUATED', 'Evaluated', 'Use data from fully evaluated object'),
-    ('ORIGINAL', 'Original', 'Use data from original object with no modifiers applied'),
-)
-
 material_order_mode_items = (
     ('AUTOMATIC', 'Automatic', 'Automatically order materials'),
     ('MANUAL', 'Manual', 'Manually arrange and rename materials'),
@@ -48,7 +43,6 @@ def _update_extended_data_property(self, context):
 
 
 class PskExportMixin(ExportSpaceMixin, TransformMixin, PsxBoneExportMixin, TransformSourceMixin):
-    object_eval_state: EnumProperty(items=object_eval_state_items, name='Object Evaluation State', default='EVALUATED')
     material_order_mode: EnumProperty(
         name='Material Order',
         description='The order in which to export the materials',

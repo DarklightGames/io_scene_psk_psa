@@ -16,8 +16,6 @@ from io_scene_psk_psa.shared.helpers import (
     get_mesh_objects_for_context,
 )
 
-OBJECT_EVAL_STATES = ['EVALUATED', 'ORIGINAL']
-
 
 @pytest.fixture(autouse=True)
 def empty_scene():
@@ -123,9 +121,8 @@ def body_only(armature_object) -> dict:
     }
 
 
-@pytest.mark.parametrize('object_eval_state', OBJECT_EVAL_STATES)
-def test_vertex_groups_map_to_their_bones(weighted_quad, object_eval_state):
-    psk = build(object_eval_state=object_eval_state)
+def test_vertex_groups_map_to_their_bones(weighted_quad):
+    psk = build()
 
     assert get_point_weights(psk) == {
         0: [('Leaf', 1.0)],
@@ -137,11 +134,8 @@ def test_vertex_groups_map_to_their_bones(weighted_quad, object_eval_state):
     }
 
 
-@pytest.mark.parametrize('object_eval_state', OBJECT_EVAL_STATES)
-def test_vertex_groups_of_bones_that_are_not_exported_map_to_the_nearest_exported_ancestor(
-    weighted_quad, object_eval_state
-):
-    psk = build(object_eval_state=object_eval_state, **body_only(weighted_quad))
+def test_vertex_groups_of_bones_that_are_not_exported_map_to_the_nearest_exported_ancestor(weighted_quad):
+    psk = build(**body_only(weighted_quad))
 
     assert [x.name for x in psk.bones] == [b'Root', b'Mid']
     assert get_point_weights(psk)[0] == [('Mid', 1.0)]
@@ -193,30 +187,12 @@ def get_face_normal(psk, face) -> Vector:
     return (b - a).cross(c - a).normalized()
 
 
-MIRRORED_SCALES = [(-1, 1, 1), (1, -1, 1), (-1, -1, -1), (2, -3, 0.5)]
-UNMIRRORED_SCALES = [(1, 1, 1), (-1, -1, 1)]
-
-
 @pytest.mark.parametrize(
-    ('scale', 'object_eval_state'),
-    [
-        *((scale, object_eval_state) for scale in UNMIRRORED_SCALES for object_eval_state in OBJECT_EVAL_STATES),
-        *((scale, 'EVALUATED') for scale in MIRRORED_SCALES),
-        *(
-            pytest.param(
-                scale,
-                'ORIGINAL',
-                marks=pytest.mark.xfail(
-                    strict=True,
-                    reason='The ORIGINAL object evaluation state does not flip the faces of mirrored objects',
-                ),
-            )
-            for scale in MIRRORED_SCALES
-        ),
-    ],
-    ids=lambda x: 'x'.join(map(str, x)) if isinstance(x, tuple) else x,
+    'scale',
+    [(1, 1, 1), (-1, 1, 1), (1, -1, 1), (-1, -1, 1), (-1, -1, -1), (2, -3, 0.5)],
+    ids=lambda x: 'x'.join(map(str, x)),
 )
-def test_faces_of_mirrored_objects_keep_their_facing(scale, object_eval_state):
+def test_faces_of_mirrored_objects_keep_their_facing(scale):
     """
     An object with an odd number of negative scale axes is mirrored, which turns its faces inside out once the scale is
     applied to the vertices. The faces are flipped back, so that they face where they face in Blender.
@@ -225,13 +201,13 @@ def test_faces_of_mirrored_objects_keep_their_facing(scale, object_eval_state):
     bpy.context.view_layer.update()
     # The exported faces are wound the other way round to Blender's (Unreal's convention), so the unscaled triangle,
     # which faces up, tells us which way the normal of an exported face points.
-    reference = build(object_eval_state=object_eval_state)
+    reference = build()
     reference_sign = get_face_normal(reference, reference.faces[0]).z
     assert abs(reference_sign) == pytest.approx(1.0)
 
     triangle.scale = scale
     bpy.context.view_layer.update()
-    psk = build(object_eval_state=object_eval_state)
+    psk = build()
 
     # The normal in Blender is transformed by the inverse transpose of the object's matrix.
     blender_normal = (triangle.matrix_world.to_3x3().inverted().transposed() @ Vector((0, 0, 1))).normalized()
@@ -350,23 +326,11 @@ def get_instanced_world_points(empty) -> list[Vector]:
     return [matrix @ v.co for v in triangle.data.vertices]
 
 
-@pytest.mark.parametrize(
-    'object_eval_state',
-    [
-        'EVALUATED',
-        pytest.param(
-            'ORIGINAL',
-            marks=pytest.mark.xfail(
-                strict=True, reason='The ORIGINAL object evaluation state ignores the transform of collection instances'
-            ),
-        ),
-    ],
-)
-def test_objects_in_collection_instances_are_placed_by_the_instance(instanced_triangle, object_eval_state):
+def test_objects_in_collection_instances_are_placed_by_the_instance(instanced_triangle):
     [dfs_object] = [x for x in dfs_view_layer_objects(bpy.context.view_layer) if x.obj.type == 'MESH']
     assert dfs_object.instance_objects == [instanced_triangle]
 
-    psk = build(object_eval_state=object_eval_state)
+    psk = build()
 
     for actual, expected in zip(get_points(psk), get_instanced_world_points(instanced_triangle), strict=True):
         assert (actual - expected).length < 1e-4
