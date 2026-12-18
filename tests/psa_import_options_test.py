@@ -12,10 +12,16 @@ import bpy
 import numpy as np
 import pytest
 from bpy_extras import anim_utils
+from psk_psa_py.psa.data import Psa
+from psk_psa_py.psa.reader import PsaReader, read_psa
+from psk_psa_py.psa.writer import write_psa_to_file
+from psk_psa_py.shared.data import Vector3
 
 from io_scene_psk_psa.psa.import_.operators import load_psa_file
+from io_scene_psk_psa.psa.importer import PsaImportOptions, PsaImportResult, import_psa
+from io_scene_psk_psa.shared.bone_orientation import get_rotation_offset
 
-from .conftest import BROADSWORD_PSA_FILEPATH
+from .conftest import BROADSWORD_PSA_FILEPATH, BROADSWORD_PSK_FILEPATH
 
 SEQUENCE_NAMES = ['BroadSword_Drop', 'BroadSword_Equip']
 ARMATURE_NAME = 'WEP_BroadSword_SKEL'
@@ -281,3 +287,106 @@ def test_config_file_is_ignored_when_disabled(entry_point, psa_with_config):
     drop = bpy.data.actions['BroadSword_Drop']
     assert has_tracks(drop, ANIMATED_BONE_NAME) == (True, True)
     assert has_tracks(drop, ROTATED_BONE_NAME) == (True, True)
+
+
+def write_modified_psa(path, modify) -> str:
+    with open(BROADSWORD_PSA_FILEPATH, 'rb') as fp:
+        psa = read_psa(fp)
+    modify(psa)
+    write_psa_to_file(psa, str(path), write_scale_keys=len(psa.scale_keys) > 0)
+    return str(path)
+
+
+def import_directly(filepath: str, **options) -> PsaImportResult:
+    with PsaReader.from_path(filepath) as psa_reader:
+        options = PsaImportOptions(sequence_names=['BroadSword_Drop'], **options)
+        return import_psa(bpy.context, psa_reader, bpy.data.objects[ARMATURE_NAME], options)
+
+
+def get_scale_values(action, bone_name: str) -> np.ndarray | None:
+    """Returns the bone's scale keys as an Fx3 matrix, or None if it has none."""
+    fcurves = [get_fcurve(action, f'pose.bones["{bone_name}"].scale', i) for i in range(3)]
+    if all(x is None for x in fcurves):
+        return None
+    return np.array([[x.co[1] for x in fcurve.keyframe_points] for fcurve in fcurves]).T
+
+
+@pytest.fixture
+def psa_with_scale_keys(tmp_path):
+    """The BroadSword PSA, with a scale key for every key: (frame + 1, 2, 3) for PSA bone 5, and 1 for the others."""
+
+    def add_scale_keys(psa):
+        bone_count = len(psa.bones)
+        for key_index in range(len(psa.keys)):
+            frame_index, bone_index = divmod(key_index, bone_count)
+            scale_key = Psa.ScaleKey()
+            if bone_index == 5:
+                scale_key.scale = Vector3(float(frame_index % 15) + 1.0, 2.0, 3.0)
+            else:
+                scale_key.scale = Vector3(1.0, 1.0, 1.0)
+            psa.scale_keys.append(scale_key)
+
+    return write_modified_psa(tmp_path / 'scaled.psa', add_scale_keys)
+
+
+@pytest.mark.parametrize('should_write_scale_keys', [True, False])
+def test_scale_keys(psa_with_scale_keys, should_write_scale_keys):
+    import_directly(psa_with_scale_keys, should_write_scale_keys=should_write_scale_keys)
+    action = bpy.data.actions['BroadSword_Drop']
+
+    scale = get_scale_values(action, ANIMATED_BONE_NAME)
+    if not should_write_scale_keys:
+        assert scale is None
+        return
+    # The bones were re-oriented when the PSK was imported. Scale has no direction, so the scale along each axis of the
+    # PSK's frame of the bone goes to the axis of the bone in Blender that it was turned into.
+    offset = get_rotation_offset(bpy.data.objects[ARMATURE_NAME].data.bones[ANIMATED_BONE_NAME])
+    axis_map = np.abs(np.array(offset.to_matrix()))
+    np.testing.assert_allclose(axis_map @ axis_map.T, np.eye(3), atol=1e-5)  # The axes are only permuted.
+    expected = np.array([[frame + 1.0, 2.0, 3.0] for frame in range(15)]) @ axis_map.T
+    np.testing.assert_allclose(scale, expected, atol=1e-5)
+    np.testing.assert_allclose(get_scale_values(action, ROTATED_BONE_NAME), np.ones((15, 3)), atol=1e-5)
+
+
+def test_scale_keys_of_bones_in_their_original_orientation(psa_with_scale_keys):
+    bpy.data.objects.remove(bpy.data.objects[ARMATURE_NAME])
+    assert bpy.ops.psk.import_file(filepath=BROADSWORD_PSK_FILEPATH, components='ALL', bone_orientation='ORIGINAL') == {
+        'FINISHED'
+    }
+    import_directly(psa_with_scale_keys)
+
+    scale = get_scale_values(bpy.data.actions['BroadSword_Drop'], ANIMATED_BONE_NAME)
+    np.testing.assert_allclose(scale, np.array([[frame + 1.0, 2.0, 3.0] for frame in range(15)]), atol=1e-5)
+
+
+def test_psa_without_scale_keys_writes_no_scale(armature):
+    import_directly(BROADSWORD_PSA_FILEPATH)
+    assert get_scale_values(bpy.data.actions['BroadSword_Drop'], ANIMATED_BONE_NAME) is None
+
+
+def get_bone_keys(action, bone_name: str) -> np.ndarray:
+    """Returns the bone's location and rotation keys as an Fx7 matrix."""
+    fcurves = [get_fcurve(action, f'pose.bones["{bone_name}"].location', i) for i in range(3)]
+    fcurves += [get_fcurve(action, f'pose.bones["{bone_name}"].rotation_quaternion', i) for i in range(4)]
+    return np.array([[x.co[1] for x in fcurve.keyframe_points] for fcurve in fcurves]).T
+
+
+def test_psa_bones_that_map_to_the_same_armature_bone(tmp_path):
+    import_directly(BROADSWORD_PSA_FILEPATH)
+    expected = get_bone_keys(bpy.data.actions['BroadSword_Drop'], ROTATED_BONE_NAME)
+    bpy.data.actions.remove(bpy.data.actions['BroadSword_Drop'])
+
+    # PSA bone 5 is renamed to the name of PSA bone 2 in another case, so both map to the same armature bone when the
+    # case is ignored.
+    def rename(psa):
+        psa.bones[5].name = ROTATED_BONE_NAME.upper().encode()
+
+    result = import_directly(write_modified_psa(tmp_path / 'duplicate.psa', rename))
+
+    assert any(
+        x.startswith(f'PSA bone 5 ({ROTATED_BONE_NAME}) could not be mapped to armature bone ')
+        and x.endswith(f'because the armature bone is already mapped to PSA bone 2 ({ROTATED_BONE_NAME})')
+        for x in result.warnings
+    ), result.warnings
+    # The first PSA bone keeps the armature bone.
+    np.testing.assert_allclose(get_bone_keys(bpy.data.actions['BroadSword_Drop'], ROTATED_BONE_NAME), expected)

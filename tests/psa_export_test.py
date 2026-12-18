@@ -6,12 +6,12 @@ compared with the original file.
 import bpy
 import numpy as np
 import pytest
-from mathutils import Vector
+from mathutils import Quaternion, Vector
 from psk_psa_py.psa.reader import PsaReader
 
 from io_scene_psk_psa.psa.builder import PsaBuildOptions, PsaBuildSequence, build_psa
 from io_scene_psk_psa.psa.export.operators import create_psa_export_options, update_actions_and_timeline_markers
-from io_scene_psk_psa.shared.helpers import encode_psx_name
+from io_scene_psk_psa.shared.helpers import PsxBoneCollection, encode_psx_name
 
 from .conftest import BROADSWORD_PSA_FILEPATH
 
@@ -179,6 +179,33 @@ def test_interpolated_sampling_between_frames(armature, psa_reader):
     )
 
 
+def test_interpolated_sampling_with_several_samples_between_frames(armature, psa_reader):
+    # A key quota of 57 over 15 frames samples every quarter of a frame, so three samples lie between each two frames,
+    # and the samples of the next frame are reused for each of them.
+    sequence = make_sequence(armature, 'BroadSword_Drop', key_quota=57)
+    keys = exported_keys(export(armature, [sequence], sampling_mode='INTERPOLATED'), 'BroadSword_Drop')
+
+    assert keys.shape[0] == 57
+    assert_keys_close(keys[0::4], original_keys(psa_reader, 'BroadSword_Drop'))
+    before, after = keys[0:-4:4], keys[4::4]
+    for step in range(1, 4):
+        factor = step / 4
+        between = keys[step::4]
+        np.testing.assert_allclose(
+            between[..., 4:], before[..., 4:] * (1 - factor) + after[..., 4:] * factor, atol=1e-3
+        )
+        expected_rotations = np.array(
+            [
+                [list(Quaternion(a).slerp(Quaternion(b), factor)) for a, b in zip(frame_a, frame_b, strict=True)]
+                for frame_a, frame_b in zip(before[..., :4], after[..., :4], strict=True)
+            ]
+        )
+        assert_keys_close(
+            np.concatenate([between[..., :4], between[..., 4:]], axis=-1),
+            np.concatenate([expected_rotations, between[..., 4:]], axis=-1),
+        )
+
+
 def test_names(armature):
     sequences = [
         make_sequence(armature, 'BroadSword_Drop', name=' Drop '),
@@ -252,8 +279,9 @@ def test_scale(armature):
     unscaled = exported_keys(export(armature, [make_sequence(armature, 'BroadSword_Drop')]), 'BroadSword_Drop')
     scaled = exported_keys(export(armature, [make_sequence(armature, 'BroadSword_Drop')], scale=2.0), 'BroadSword_Drop')
 
-    # The locations of the non-root bones are scaled, and the rotations are not.
-    np.testing.assert_allclose(scaled[:, 1:, 4:], 2.0 * unscaled[:, 1:, 4:], atol=1e-3)
+    # Every location is scaled, including the root bone's, like in PSK export.
+    assert np.abs(unscaled[:, 0, 4:]).max() > 1.0
+    np.testing.assert_allclose(scaled[..., 4:], 2.0 * unscaled[..., 4:], atol=1e-3)
     np.testing.assert_allclose(scaled[..., :4], unscaled[..., :4], atol=1e-6)
 
 
@@ -336,6 +364,59 @@ def test_active_action_source(armature):
     [sequence] = create_psa_export_options(bpy.context, [armature], pg).sequences
     assert sequence.name == 'BroadSword_Drop'
     assert sequence.armature_object == armature
+
+
+def add_armature_object(armature, data=None):
+    """Adds another armature object, with the same data-block as the armature unless another one is given."""
+    other = bpy.data.objects.new('Other', data or armature.data)
+    bpy.context.scene.collection.objects.link(other)
+    other.animation_data_create()
+    bpy.context.view_layer.update()
+    return other
+
+
+def test_active_action_from_armatures_with_different_data_is_an_error(armature):
+    other = add_armature_object(armature, armature.data.copy())
+    with pytest.raises(RuntimeError, match='must share the same data-block'):
+        export(
+            armature,
+            [make_sequence(armature, 'BroadSword_Drop')],
+            armature_objects=[armature, other],
+            sequence_source='ACTIVE_ACTION',
+        )
+
+
+def test_active_action_from_armatures_that_share_data_exports_the_bones_once(armature, psa_reader):
+    other = add_armature_object(armature)
+    psa = export(
+        armature,
+        [make_sequence(armature, 'BroadSword_Drop')],
+        armature_objects=[armature, other],
+        sequence_source='ACTIVE_ACTION',
+    )
+    assert [x.name for x in psa.bones] == [x.name for x in psa_reader.bones]
+    assert_keys_close(exported_keys(psa, 'BroadSword_Drop'), original_keys(psa_reader, 'BroadSword_Drop'))
+
+
+@pytest.mark.parametrize(('sequence_source', 'is_exported'), [('ACTIVE_ACTION', True), ('ACTIONS', False)])
+def test_bone_collections_of_the_active_action_are_matched_by_data_block(armature, sequence_source, is_exported):
+    """
+    When the active action is exported, the bone collection list is shared by the armatures that share a data-block,
+    so its entries are matched by the name of the data-block rather than of the armature object.
+    """
+    # -1 stands for the bones that are not in any bone collection, which is all of them.
+    bone_collections = [PsxBoneCollection('AnotherArmatureObject', armature.data.name, -1)]
+    options = {
+        'bone_filter_mode': 'BONE_COLLECTIONS',
+        'bone_collection_indices': bone_collections,
+        'sequence_source': sequence_source,
+    }
+    if is_exported:
+        psa = export(armature, [make_sequence(armature, 'BroadSword_Drop')], **options)
+        assert len(psa.bones) == len(armature.data.bones)
+    else:
+        with pytest.raises(RuntimeError, match='No bones'):
+            export(armature, [make_sequence(armature, 'BroadSword_Drop')], **options)
 
 
 def test_collection_exporter(armature, tmp_path):
