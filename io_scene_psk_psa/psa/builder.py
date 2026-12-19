@@ -1,5 +1,7 @@
 from collections.abc import Iterable
+from typing import Any
 
+import bpy
 from bpy.types import Action, AnimData, Context, Object, PoseBone
 from mathutils import Matrix, Quaternion, Vector
 from psk_psa_py.psa.data import Psa
@@ -158,7 +160,117 @@ def get_export_sequence_name(name: str, prefix: str, suffix: str, should_trim_wh
     return trim_name(f'{prefix}{name}{suffix}', should_trim_whitespace)
 
 
+class _AnimatedPropertySnapshot:
+    """
+    The values of the properties of armature objects that any of the given actions animate, so that they can be put
+    back.
+
+    Assigning an action only sets the properties that the action animates; every other property keeps its value. Without
+    putting the values back before each sequence, a property that one action animates and another does not would keep
+    the value that the previous sequence left it with, so the output would depend on the order of the sequences.
+    """
+
+    def __init__(self, armature_objects: Iterable[Object], actions: Iterable[Action]):
+        data_paths = sorted({x for action in actions for x in _get_action_data_paths(action)})
+        # (owner, name, is_custom_property, value)
+        self.values: list[tuple[Any, str, bool, Any]] = []
+        for armature_object in armature_objects:
+            for data_path in data_paths:
+                value = _read_property(armature_object, data_path)
+                if value is not None:
+                    self.values.append(value)
+
+    def restore(self):
+        for owner, name, is_custom_property, value in self.values:
+            try:
+                if is_custom_property:
+                    owner[name] = value
+                else:
+                    setattr(owner, name, value)
+            except (AttributeError, KeyError, TypeError, ValueError):
+                # The property cannot be set (e.g., it is read-only, or it was removed by a driver or a handler).
+                pass
+
+
+def _get_action_data_paths(action: Action) -> Iterable[str]:
+    for layer in action.layers:
+        for strip in layer.strips:
+            for channelbag in strip.channelbags:
+                for fcurve in channelbag.fcurves:
+                    yield fcurve.data_path
+
+
+def _read_property(obj: Object, data_path: str) -> tuple[Any, str, bool, Any] | None:
+    """
+    Returns the owner, the name and the value of the property at the data path, or None if the object has no such
+    property. Custom properties (e.g., `pose.bones["Bone"]["prop"]`) are told apart from the other properties.
+    """
+    is_custom_property = data_path.endswith('"]')
+    if is_custom_property:
+        index = data_path.rfind('["')
+        owner_path, name = data_path[:index], bpy.utils.unescape_identifier(data_path[index + 2 : -2])
+    else:
+        owner_path, _, name = data_path.rpartition('.')
+    try:
+        owner = obj.path_resolve(owner_path) if owner_path else obj
+        value = owner[name] if is_custom_property else getattr(owner, name)
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return None
+    # Copy the value, since arrays and vectors are references to the property.
+    if hasattr(value, 'to_list'):
+        value = value.to_list()
+    elif hasattr(value, '__len__') and not isinstance(value, str):
+        value = tuple(value)
+    elif not isinstance(value, (bool, int, float, str)):
+        return None
+    return owner, name, is_custom_property, value
+
+
+def _get_actions_used_by_sequences(options: PsaBuildOptions) -> set[Action]:
+    """The actions that the sequences assign, and those of the NLA strips, which play in the NLA and marker sequences."""
+    actions = {x.nla_state.action for x in options.sequences if x.nla_state.action is not None}
+    for armature_object in options.armature_objects:
+        animation_data = armature_object.animation_data
+        if animation_data is None:
+            continue
+        if animation_data.action is not None:
+            actions.add(animation_data.action)
+        for nla_track in animation_data.nla_tracks:
+            for strip in nla_track.strips:
+                if strip.action is not None:
+                    actions.add(strip.action)
+    return actions
+
+
 def build_psa(context: Context, options: PsaBuildOptions) -> Psa:
+    """
+    Builds the PSA by playing each sequence and sampling the poses of the bones. The scene is left as it was found: the
+    actions, the current frame and the values of the animated properties are put back afterwards, even if the build
+    fails.
+    """
+    assert context.scene
+
+    # Save each armature object's current action and frame so that we can restore the state once we are done.
+    saved_armature_object_actions = {
+        o: (o.animation_data.action, o.animation_data.action_slot)
+        for o in options.armature_objects
+        if o.animation_data is not None
+    }
+    saved_frame_current = context.scene.frame_current
+    snapshot = _AnimatedPropertySnapshot(options.armature_objects, _get_actions_used_by_sequences(options))
+
+    try:
+        return _build_psa(context, options, snapshot)
+    finally:
+        snapshot.restore()
+        for armature_object, (action, action_slot) in saved_armature_object_actions.items():
+            armature_object.animation_data.action = action
+            if action is not None and action_slot is not None and action_slot in list(action.slots):
+                armature_object.animation_data.action_slot = action_slot
+        context.scene.frame_set(saved_frame_current)
+
+
+def _build_psa(context: Context, options: PsaBuildOptions, snapshot: _AnimatedPropertySnapshot) -> Psa:
 
     assert context.scene
     assert context.window_manager
@@ -210,12 +322,6 @@ def build_psa(context: Context, options: PsaBuildOptions) -> Psa:
     # Sequence names must be unique, otherwise sequences would overwrite one another.
     raise_if_duplicate_names((x.name for x in options.sequences), 'sequence', options.should_trim_name_whitespace)
 
-    # Save each armature object's current action and frame so that we can restore the state once we are done.
-    saved_armature_object_actions = {
-        o: (o.animation_data.action if o.animation_data else None) for o in options.armature_objects
-    }
-    saved_frame_current = context.scene.frame_current
-
     # Now build the PSA sequences.
     # We actually alter the timeline frame and simply record the resultant pose bone matrices.
     frame_start_index = 0
@@ -259,6 +365,10 @@ def build_psa(context: Context, options: PsaBuildOptions) -> Psa:
         psa_sequence.key_reduction = 1.0
 
         frame = float(frame_start)
+
+        # Start each sequence from the state the scene was in before the export, so that the properties that this
+        # sequence does not animate do not keep the values that the previous sequence left them with.
+        snapshot.restore()
 
         # Link the action to the animation data and update view layer.
         for armature_object in options.armature_objects:
@@ -381,13 +491,6 @@ def build_psa(context: Context, options: PsaBuildOptions) -> Psa:
         frame_start_index += frame_count
 
         psa.sequences[export_sequence.name] = psa_sequence
-
-    # Restore the previous actions & frame.
-    for armature_object, action in saved_armature_object_actions.items():
-        if armature_object.animation_data is not None:
-            armature_object.animation_data.action = action
-
-    context.scene.frame_set(saved_frame_current)
 
     context.window_manager.progress_end()
 
