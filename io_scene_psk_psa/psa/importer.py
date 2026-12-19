@@ -250,22 +250,19 @@ def _read_sequence_data_matrix(psa_reader: PsaReader, sequence_name: str) -> np.
     @return: An FxBx10 matrix where F is the number of frames, B is the number of bones.
     """
     sequence = psa_reader.sequences[sequence_name]
-    keys = psa_reader.read_sequence_keys(sequence_name)
     bone_count = len(psa_reader.bones)
-    matrix_size = sequence.frame_count, bone_count, 10
-    matrix = np.ones(matrix_size)
-    keys_iter = iter(keys)
-    # Populate rotation and location data.
-    for frame_index in range(sequence.frame_count):
-        for bone_index in range(bone_count):
-            matrix[frame_index, bone_index, :7] = list(next(keys_iter).data)
-    # Populate scale data, if it exists.
+    matrix = np.ones((sequence.frame_count, bone_count, 10))
+    # The keys are laid out as (Lx, Ly, Lz, Qx, Qy, Qz, Qw, time), so they can be read straight from their bytes.
+    keys = psa_reader.read_sequence_keys(sequence_name)
+    keys = np.frombuffer(b''.join(keys), dtype=np.float32).reshape(sequence.frame_count, bone_count, 8)
+    matrix[:, :, 0] = keys[:, :, 6]
+    matrix[:, :, 1:4] = keys[:, :, 3:6]
+    matrix[:, :, 4:7] = keys[:, :, 0:3]
+    # Populate scale data, if it exists. The scale keys are laid out as (Sx, Sy, Sz, time).
     scale_keys = psa_reader.read_sequence_scale_keys(sequence_name)
     if len(scale_keys) > 0:
-        scale_keys_iter = iter(scale_keys)
-        for frame_index in range(sequence.frame_count):
-            for bone_index in range(bone_count):
-                matrix[frame_index, bone_index, 7:] = list(next(scale_keys_iter).data)
+        scale_keys = np.frombuffer(b''.join(scale_keys), dtype=np.float32)
+        matrix[:, :, 7:] = scale_keys.reshape(sequence.frame_count, bone_count, 4)[:, :, 0:3]
     return matrix
 
 
