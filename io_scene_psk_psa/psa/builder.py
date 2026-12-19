@@ -4,7 +4,7 @@ from bpy.types import Action, AnimData, Context, Object, PoseBone
 from mathutils import Matrix, Quaternion, Vector
 from psk_psa_py.psa.data import Psa
 
-from ..shared.bone_orientation import get_psx_pose_matrix, get_psx_relative_pose_matrix
+from ..shared.bone_orientation import apply_offset_matrix, get_psx_pose_matrix, get_rotation_offset_matrix
 from ..shared.helpers import (
     PsxBoneCollection,
     convert_bpy_quaternion_to_psx_quaternion,
@@ -73,6 +73,13 @@ class PsaExportBone:
         # For the root bone of an armature that is parented to a bone of another exported armature, that armature and
         # bone. The root bone is exported as a child of that bone, as it is in the PSK (see `create_psx_bones`).
         self.attached_to = attached_to
+        # The rotation offsets of the bone and its parent depend only on the rest pose, so they are calculated once.
+        self.offset_matrix = get_rotation_offset_matrix(pose_bone.bone) if pose_bone is not None else None
+        self.parent_offset_matrix = (
+            get_rotation_offset_matrix(pose_bone.parent.bone)
+            if pose_bone is not None and pose_bone.parent is not None
+            else None
+        )
 
 
 def _get_attached_to(armature_object: Object, armature_objects: Iterable[Object]) -> tuple[Object, PoseBone] | None:
@@ -106,7 +113,10 @@ def _get_pose_bone_location_and_rotation(
     assert pose_bone is not None and armature_object is not None
 
     if pose_bone.parent is not None:
-        pose_bone_matrix = get_psx_relative_pose_matrix(pose_bone)
+        # The same as `get_psx_relative_pose_matrix`, with the rotation offsets of the bones calculated in advance.
+        pose_bone_matrix = apply_offset_matrix(
+            pose_bone.parent.matrix, export_bone.parent_offset_matrix
+        ).inverted_safe() @ apply_offset_matrix(pose_bone.matrix, export_bone.offset_matrix)
         location = pose_bone_matrix.to_translation()
         location *= export_bone.scale
         rotation = pose_bone_matrix.to_quaternion().normalized().conjugated()

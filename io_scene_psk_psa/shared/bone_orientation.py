@@ -113,12 +113,20 @@ def is_identity_rotation(rotation: Quaternion) -> bool:
     return 1.0 - abs(rotation.w) < _IDENTITY_EPSILON
 
 
+def get_rotation_offset_matrix(bone: Bone) -> Matrix | None:
+    """Returns the rotation offset of the bone (see `get_rotation_offset`) as a 4x4 matrix, or None if it is identity."""
+    offset = get_rotation_offset(bone)
+    return None if is_identity_rotation(offset) else offset.to_matrix().to_4x4()
+
+
+def apply_offset_matrix(matrix: Matrix, offset_matrix: Matrix | None) -> Matrix:
+    """Returns the matrix with the offset from `get_rotation_offset_matrix` applied."""
+    return matrix.copy() if offset_matrix is None else matrix @ offset_matrix
+
+
 def _apply_offset(matrix: Matrix, bone: Bone) -> Matrix:
     """Returns the matrix with the frame of the bone swapped for its PSK frame."""
-    offset = get_rotation_offset(bone)
-    if is_identity_rotation(offset):
-        return matrix.copy()
-    return matrix @ offset.to_matrix().to_4x4()
+    return apply_offset_matrix(matrix, get_rotation_offset_matrix(bone))
 
 
 def get_psx_bone_matrix_local(bone: Bone) -> Matrix:
