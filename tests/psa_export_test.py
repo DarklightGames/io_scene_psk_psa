@@ -9,6 +9,7 @@ import pytest
 from mathutils import Quaternion, Vector
 from psk_psa_py.psa.reader import PsaReader
 
+from io_scene_psk_psa.psa import builder
 from io_scene_psk_psa.psa.builder import PsaBuildOptions, PsaBuildSequence, build_psa
 from io_scene_psk_psa.psa.export.operators import create_psa_export_options, update_actions_and_timeline_markers
 from io_scene_psk_psa.shared.helpers import PsxBoneCollection, encode_psx_name
@@ -250,6 +251,43 @@ def test_scene_state_is_restored(armature):
 
     assert armature.animation_data.action == other_action
     assert bpy.context.scene.frame_current == 7
+
+
+def test_scene_state_is_restored_when_the_export_fails(armature, monkeypatch):
+    other_action = bpy.data.actions.new('Other')
+    armature.animation_data.action = other_action
+    bpy.context.scene.frame_set(7)
+
+    calls = []
+    original = builder._get_pose_bone_location_and_rotation
+
+    def fail_in_the_second_sequence(*args, **kwargs):
+        calls.append(None)
+        if len(calls) > SEQUENCE_FRAME_COUNT * len(armature.pose.bones):
+            raise RuntimeError('Failed')
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(builder, '_get_pose_bone_location_and_rotation', fail_in_the_second_sequence)
+
+    with pytest.raises(RuntimeError, match='Failed'):
+        export(armature, [make_sequence(armature, 'BroadSword_Drop'), make_sequence(armature, 'BroadSword_Equip')])
+
+    # The second sequence had started, so its action was assigned.
+    assert len(calls) > SEQUENCE_FRAME_COUNT * len(armature.pose.bones)
+    assert armature.animation_data.action == other_action
+    assert bpy.context.scene.frame_current == 7
+
+
+def test_action_slot_is_restored(armature):
+    action = bpy.data.actions['BroadSword_Drop']
+    other_slot = action.slots.new('OBJECT', 'Other')
+    armature.animation_data.action = action
+    armature.animation_data.action_slot = other_slot
+
+    export(armature, [make_sequence(armature, 'BroadSword_Equip')])
+
+    assert armature.animation_data.action == action
+    assert armature.animation_data.action_slot == other_slot
 
 
 def test_export_space(armature):
