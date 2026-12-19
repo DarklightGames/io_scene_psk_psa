@@ -45,12 +45,13 @@ def populate_bone_collection_list(
     bone_collection_list: BpyCollectionProperty[PSX_PG_bone_collection_list_item],
     armature_objects: Iterable[Object],
     primary_key: str = 'OBJECT',
+    should_select_all_when_none_selected: bool = True,
 ):
     """
     Updates the bone collection list.
 
     Selection is preserved between updates unless none of the collections were previously selected, in which case all
-    collections are selected by default. Selection is tracked per armature, so selecting a collection in one armature
+    collections are selected by default (unless `should_select_all_when_none_selected` is False). Selection is tracked per armature, so selecting a collection in one armature
     does not select a collection with the same name in another armature. If an armature was not previously in the
     list, its collections start out unselected.
 
@@ -60,6 +61,7 @@ def populate_bone_collection_list(
     :param bone_collection_list: The list to update.
     :param armature_objects: The armature objects to populate the collection with.
     :param primary_key: The primary key to use for the collection (one of 'OBJECT' or 'DATA').
+    :param should_select_all_when_none_selected: Whether to select every collection when none were selected before.
     :return: None
     """
     if primary_key not in ('OBJECT', 'DATA'):
@@ -68,7 +70,9 @@ def populate_bone_collection_list(
     if not armature_objects:
         return
 
-    has_selected_collections = any(g.is_selected for g in bone_collection_list)
+    has_selected_collections = (
+        any(g.is_selected for g in bone_collection_list) or not should_select_all_when_none_selected
+    )
 
     # Preserve the selection state before clearing the list. Collections are identified by name (the index can change
     # if collections are added or removed). The unassigned collection is identified by its index (-1) instead, to cover
@@ -132,6 +136,23 @@ def populate_bone_collection_list(
             item.index = bone_collection_index
             item.count = len(bone_collection.bones)
             item.is_selected = get_is_selected(item)
+
+
+def refresh_bone_collection_list(
+    bone_collection_list: BpyCollectionProperty[PSX_PG_bone_collection_list_item],
+    armature_objects: Iterable[Object],
+    primary_key: str = 'OBJECT',
+):
+    """
+    Updates the bone collection list just before an export, so that it matches the armatures as they are now.
+
+    The list is only updated when it is shown, or when its refresh button is pressed, so it can be out of date: an
+    armature object may have been renamed, or its bone collections renamed, added, removed or reordered. The selection
+    carries over by name (see `populate_bone_collection_list`), and nothing is selected that was not selected before.
+    """
+    populate_bone_collection_list(
+        bone_collection_list, armature_objects, primary_key, should_select_all_when_none_selected=False
+    )
 
 
 def get_export_bone_names(

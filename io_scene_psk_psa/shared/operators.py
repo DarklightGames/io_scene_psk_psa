@@ -39,15 +39,8 @@ class PSK_OT_bone_collection_list_populate(Operator):
             return {'CANCELLED'}
         export_operator = typing_cast(PsxBoneExportMixin, export_operator)
 
-        # Save and restore the selected status of the bones collections.
-        selected_status: dict[int, bool] = dict()
-        for bone_collection in export_operator.bone_collection_list:
-            selected_status[hash(bone_collection)] = bone_collection.is_selected
-
+        # The selection carries over by armature and collection name.
         populate_bone_collection_list(export_operator.bone_collection_list, input_objects.armature_objects)
-
-        for bone_collection in export_operator.bone_collection_list:
-            bone_collection.is_selected = selected_status.get(hash(bone_collection), False)
 
         return {'FINISHED'}
 

@@ -14,6 +14,7 @@ from ...shared.helpers import (
     get_psk_input_objects_for_collection,
     get_psk_input_objects_for_context,
     populate_bone_collection_list,
+    refresh_bone_collection_list,
 )
 from ...shared.operators import PSK_OT_bone_collection_list_populate, PSK_OT_bone_collection_list_select_all
 from ...shared.ui import draw_advanced_panel, draw_bone_filter_mode
@@ -313,6 +314,7 @@ class PSK_OT_export_collection(Operator, ExportHelper, PskExportMixin):
             self.report({'ERROR_INVALID_CONTEXT'}, str(e))
             return {'CANCELLED'}
 
+        refresh_bone_collection_list(self.bone_collection_list, input_objects.armature_objects)
         options = get_psk_build_options_from_property_group(context.scene, self)
         filepath = get_psk_export_filepath(str(Path(self.filepath).resolve()), options)
 
@@ -558,6 +560,7 @@ class PSK_OT_export(Operator, ExportHelper):
         assert context.scene
 
         input_objects = get_psk_input_objects_for_context(context)
+        refresh_bone_collection_list(pg.bone_collection_list, input_objects.armature_objects)
         options = get_psk_build_options_from_property_group(context.scene, pg)
 
         filepath = get_psk_export_filepath(self.filepath, options)
