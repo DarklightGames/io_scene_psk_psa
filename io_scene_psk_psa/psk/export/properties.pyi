@@ -12,7 +12,6 @@ class PSK_PG_material_name_list_item:
     index: int
 
 class PskExportMixin(ExportSpaceMixin, TransformMixin, PsxBoneExportMixin, TransformSourceMixin):
-    object_eval_state: str
     material_order_mode: str
     material_name_list: BpyCollectionProperty[PSK_PG_material_name_list_item]
     material_name_list_index: int

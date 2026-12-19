@@ -29,7 +29,6 @@ class PskBuildOptions:
     def __init__(self):
         self.bone_filter_mode = 'ALL'
         self.bone_collection_indices: list[PsxBoneCollection] = []
-        self.object_eval_state = 'EVALUATED'
         self.material_order_mode = 'AUTOMATIC'
         # (material name, export name) pairs, in export order (used in `MANUAL` mode only).
         self.material_name_list: list[tuple[str, str]] = []
@@ -477,7 +476,6 @@ def _build_psk(context: Context, input_objects: PskInputObjects, options: PskBui
     for object_index, input_mesh_object in enumerate(input_objects.mesh_dfs_objects):
         obj, matrix_world = input_mesh_object.obj, input_mesh_object.matrix_world
         armature_object = get_armature_for_mesh_object(obj)
-        should_flip_normals = False
 
         if (
             armature_object is not None
@@ -500,57 +498,41 @@ def _build_psk(context: Context, input_objects: PskInputObjects, options: PskBui
                 none_material_index = 0
             material_indices = [none_material_index]
 
-        # Store the reference to the evaluated object and data so that we can clean them up later.
-        evaluated_mesh_object = None
-        evaluated_mesh_data = None
+        # Create a copy of the mesh object after non-armature modifiers are applied.
+        depsgraph = context.evaluated_depsgraph_get()
+        bm = bmesh.new()
 
-        # Mesh data
-        match options.object_eval_state:
-            case 'ORIGINAL':
-                mesh_object = obj
-                mesh_data = typing_cast(Mesh, obj.data)
-            case 'EVALUATED':
-                # Create a copy of the mesh object after non-armature modifiers are applied.
-                depsgraph = context.evaluated_depsgraph_get()
-                bm = bmesh.new()
+        try:
+            bm.from_object(obj, depsgraph)
+        except ValueError as e:
+            del bm
+            raise RuntimeError(
+                f'Object "{obj.name}" is not evaluated.\n'
+                'This is likely because the object is in a collection that has been excluded from the view layer.'
+            ) from e
 
-                try:
-                    bm.from_object(obj, depsgraph)
-                except ValueError as e:
-                    del bm
-                    raise RuntimeError(
-                        f'Object "{obj.name}" is not evaluated.\n'
-                        'This is likely because the object is in a collection that has been excluded from the view layer.'
-                    ) from e
+        mesh_data = bpy.data.meshes.new('')
+        bm.to_mesh(mesh_data)
+        del bm
+        mesh_object = bpy.data.objects.new('', mesh_data)
+        mesh_object.matrix_world = matrix_world
 
-                evaluated_mesh_data = bpy.data.meshes.new('')
-                mesh_data = evaluated_mesh_data
-                bm.to_mesh(mesh_data)
-                del bm
-                evaluated_mesh_object = bpy.data.objects.new('', mesh_data)
-                mesh_object = evaluated_mesh_object
-                mesh_object.matrix_world = matrix_world
+        # Extract the scale from the matrix.
+        _, _, scale = matrix_world.decompose()
 
-                # Extract the scale from the matrix.
-                _, _, scale = matrix_world.decompose()
+        # Negative scaling in Blender results in inverted normals after the scale is applied. However, if the scale is
+        # not applied, the normals will appear unaffected in the viewport. The evaluated mesh data used in the export
+        # will have the scale applied, but this behavior is not obvious to the user.
+        #
+        # In order to have the exporter be as WYSIWYG as possible, we need to check for negative scaling and invert the
+        # normals if necessary. If two axes have negative scaling and the third has positive scaling, the normals will
+        # be correct. We can detect this by checking if the number of negative scaling axes is odd. If it is, we need
+        # to invert the normals of the mesh by swapping the order of the vertices in each face.
+        should_flip_normals = sum(1 for x in scale if x < 0) % 2 == 1
 
-                # Negative scaling in Blender results in inverted normals after the scale is applied. However, if the
-                # scale is not applied, the normals will appear unaffected in the viewport. The evaluated mesh data used
-                # in the export will have the scale applied, but this behavior is not obvious to the user.
-                #
-                # In order to have the exporter be as WYSIWYG as possible, we need to check for negative scaling and
-                # invert the normals if necessary. If two axes have negative scaling and the third has positive scaling,
-                # the normals will be correct. We can detect this by checking if the number of negative scaling axes is
-                # odd. If it is, we need to invert the normals of the mesh by swapping the order of the vertices in each
-                # face.
-                if not should_flip_normals:
-                    should_flip_normals = sum(1 for x in scale if x < 0) % 2 == 1
-
-                # Copy the vertex groups
-                for vertex_group in obj.vertex_groups:
-                    mesh_object.vertex_groups.new(name=vertex_group.name)
-            case _:
-                assert False, f'Invalid object evaluation state: {options.object_eval_state}'
+        # Copy the vertex groups
+        for vertex_group in obj.vertex_groups:
+            mesh_object.vertex_groups.new(name=vertex_group.name)
 
         match options.export_space:
             case 'ARMATURE' | 'ROOT':
@@ -649,13 +631,10 @@ def _build_psk(context: Context, input_objects: PskInputObjects, options: PskBui
             )
             psk.weights.extend(new_weights)
 
-        if evaluated_mesh_object is not None:
-            bpy.data.objects.remove(mesh_object)
-            del mesh_object
-
-        if evaluated_mesh_data is not None:
-            bpy.data.meshes.remove(mesh_data)
-            del mesh_data
+        bpy.data.objects.remove(mesh_object)
+        del mesh_object
+        bpy.data.meshes.remove(mesh_data)
+        del mesh_data
 
         context.window_manager.progress_update(object_index)
 

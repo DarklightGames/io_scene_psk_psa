@@ -248,7 +248,6 @@ def get_sorted_materials_by_names(
 
 def get_psk_build_options_from_property_group(scene: Scene, pg: PskExportMixin) -> PskBuildOptions:
     options = PskBuildOptions()
-    options.object_eval_state = pg.object_eval_state
     options.export_space = pg.export_space
     options.bone_filter_mode = pg.bone_filter_mode
     options.bone_collection_indices = [
@@ -343,15 +342,6 @@ class PSK_OT_export_collection(Operator, ExportHelper, PskExportMixin):
         flow = layout.grid_flow(row_major=True)
         flow.use_property_split = True
         flow.use_property_decorate = False
-
-        # Mesh
-        mesh_header, mesh_panel = layout.panel('Mesh', default_closed=False)
-        mesh_header.label(text='Mesh', icon='MESH_DATA')
-        if mesh_panel:
-            flow = mesh_panel.grid_flow(row_major=True)
-            flow.use_property_split = True
-            flow.use_property_decorate = False
-            flow.prop(self, 'object_eval_state', text='Data')
 
         # Bones
         bones_header, bones_panel = layout.panel('Bones', default_closed=False)
@@ -486,15 +476,6 @@ class PSK_OT_export(Operator, ExportHelper):
         assert layout
 
         pg = typing_cast(PSK_PG_export, context.scene.psk_export)
-
-        # Mesh
-        mesh_header, mesh_panel = layout.panel('Mesh', default_closed=False)
-        mesh_header.label(text='Mesh', icon='MESH_DATA')
-        if mesh_panel:
-            flow = mesh_panel.grid_flow(row_major=True)
-            flow.use_property_split = True
-            flow.use_property_decorate = False
-            flow.prop(pg, 'object_eval_state', text='Data')
 
         # Bones
         bones_header, bones_panel = layout.panel('Bones', default_closed=False)
