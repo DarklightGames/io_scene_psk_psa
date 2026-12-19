@@ -159,6 +159,30 @@ def get_export_sequence_name(name: str, prefix: str, suffix: str, should_trim_wh
 
 
 def build_psa(context: Context, options: PsaBuildOptions) -> Psa:
+    """
+    Builds the PSA by playing each sequence and sampling the poses of the bones. The armature objects' actions and
+    action slots, and the current frame, are put back afterwards, even if the build fails.
+    """
+    assert context.scene
+
+    saved_armature_object_actions = {
+        o: (o.animation_data.action, o.animation_data.action_slot)
+        for o in options.armature_objects
+        if o.animation_data is not None
+    }
+    saved_frame_current = context.scene.frame_current
+
+    try:
+        return _build_psa(context, options)
+    finally:
+        for armature_object, (action, action_slot) in saved_armature_object_actions.items():
+            armature_object.animation_data.action = action
+            if action is not None and action_slot is not None and action_slot in list(action.slots):
+                armature_object.animation_data.action_slot = action_slot
+        context.scene.frame_set(saved_frame_current)
+
+
+def _build_psa(context: Context, options: PsaBuildOptions) -> Psa:
 
     assert context.scene
     assert context.window_manager
@@ -209,12 +233,6 @@ def build_psa(context: Context, options: PsaBuildOptions) -> Psa:
 
     # Sequence names must be unique, otherwise sequences would overwrite one another.
     raise_if_duplicate_names((x.name for x in options.sequences), 'sequence', options.should_trim_name_whitespace)
-
-    # Save each armature object's current action and frame so that we can restore the state once we are done.
-    saved_armature_object_actions = {
-        o: (o.animation_data.action if o.animation_data else None) for o in options.armature_objects
-    }
-    saved_frame_current = context.scene.frame_current
 
     # Now build the PSA sequences.
     # We actually alter the timeline frame and simply record the resultant pose bone matrices.
@@ -381,13 +399,6 @@ def build_psa(context: Context, options: PsaBuildOptions) -> Psa:
         frame_start_index += frame_count
 
         psa.sequences[export_sequence.name] = psa_sequence
-
-    # Restore the previous actions & frame.
-    for armature_object, action in saved_armature_object_actions.items():
-        if armature_object.animation_data is not None:
-            armature_object.animation_data.action = action
-
-    context.scene.frame_set(saved_frame_current)
 
     context.window_manager.progress_end()
 
