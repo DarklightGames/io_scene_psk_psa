@@ -22,12 +22,6 @@ from ..shared.bone_orientation import get_psx_bone_matrix_local, get_psx_relativ
 from ..shared.types import BpyCollectionProperty, PSX_PG_bone_collection_list_item
 
 
-def rgb_to_srgb(c: float) -> float:
-    if c > 0.0031308:
-        return 1.055 * (pow(c, (1.0 / 2.4))) - 0.055
-    return 12.92 * c
-
-
 def get_nla_strips_in_frame_range(animation_data: AnimData, frame_min: float, frame_max: float):
     for nla_track in animation_data.nla_tracks:
         if nla_track.mute:

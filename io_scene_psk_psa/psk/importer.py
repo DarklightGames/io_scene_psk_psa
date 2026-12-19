@@ -20,7 +20,7 @@ from ..shared.bone_orientation import (
     reorient_edit_bones,
     store_original_transforms,
 )
-from ..shared.helpers import decode_psx_name, get_psx_names, is_bdk_addon_loaded, rgb_to_srgb
+from ..shared.helpers import decode_psx_name, get_psx_names, is_bdk_addon_loaded
 from .properties import poly_flags_to_triangle_type_and_bit_flags
 
 
@@ -195,27 +195,29 @@ def import_psk(psk: Psk, context: Context, name: str, options: PskImportOptions)
 
                 mesh_data.materials.append(material)
 
-        bm = bmesh.new()
-
         # Vertices
-        for point in psk.points:
-            bm.verts.new(tuple(point))
-
+        mesh_data.vertices.add(len(psk.points))
+        mesh_data.vertices.foreach_set('co', np.frombuffer(b''.join(psk.points), dtype=np.float32))
+        bm = bmesh.new()
+        bm.from_mesh(mesh_data)
         bm.verts.ensure_lookup_table()
+        bm_verts = bm.verts
+
+        # The wedge indices of each face's corners, in the order that the corners are added to the mesh.
+        face_corner_wedge_indices = np.array([face.wedge_indices for face in psk.faces], dtype=np.int64).reshape(-1, 3)[
+            :, ::-1
+        ]
+        wedge_point_indices = np.array([wedge.point_index for wedge in psk.wedges], dtype=np.int64)
+        face_point_indices = wedge_point_indices[face_corner_wedge_indices].tolist()
 
         # Faces
         # NOTE: We discard faces if they are not able to be added to the mesh for a variety of reasons.
         # We want to create a copy of *only* the valid faces and operate on those further downstream.
-        psk_faces: list[Psk.Face] = []
+        valid_face_indices: list[int] = []
         invalid_face_count = 0
-        for face in psk.faces:
-            points = (
-                bm.verts[psk.wedges[face.wedge_indices[2]].point_index],
-                bm.verts[psk.wedges[face.wedge_indices[1]].point_index],
-                bm.verts[psk.wedges[face.wedge_indices[0]].point_index],
-            )
+        for face_index, (face, (a, b, c)) in enumerate(zip(psk.faces, face_point_indices)):
             try:
-                bm_face = bm.faces.new(points)
+                bm_face = bm.faces.new((bm_verts[a], bm_verts[b], bm_verts[c]))
             except ValueError:
                 # This happens for two reasons:
                 # 1. Two or more of the face's points are the same. (i.e, point indices of [0, 0, 1])
@@ -224,57 +226,45 @@ def import_psk(psk: Psk, context: Context, name: str, options: PskImportOptions)
                 continue
 
             bm_face.material_index = face.material_index
-            psk_faces.append(face)
+            valid_face_indices.append(face_index)
+
+        # The wedge index of each face corner of the mesh.
+        corner_wedge_indices = face_corner_wedge_indices[valid_face_indices].ravel()
 
         if invalid_face_count > 0:
             result.warnings.append(f'Discarded {invalid_face_count} invalid face(s).')
 
-        face_count = len(bm.faces)
-
         bm.to_mesh(mesh_data)
 
         # Texture Coordinates
-        uv_layer_data_index = 0
-        uv_layer_data = np.zeros((face_count * 3, 2), dtype=np.float32)
-        for face in psk_faces:
-            for wedge in map(lambda i: psk.wedges[i], reversed(face.wedge_indices)):
-                uv_layer_data[uv_layer_data_index] = wedge.u, 1.0 - wedge.v
-                uv_layer_data_index += 1
+        uv_layer_data = np.array([(wedge.u, wedge.v) for wedge in psk.wedges], dtype=np.float32).reshape(-1, 2)
+        uv_layer_data = uv_layer_data[corner_wedge_indices]
+        uv_layer_data[:, 1] = 1.0 - uv_layer_data[:, 1]
         uv_layer = mesh_data.uv_layers.new(name='UVMap')
         uv_layer.uv.foreach_set('vector', uv_layer_data.ravel())
 
         # Extra UVs
         if psk.has_extra_uvs and options.should_import_extra_uvs:
             for extra_uv_index, extra_uvs in enumerate(psk.extra_uvs):
-                uv_layer_data = np.zeros((face_count * 3, 2), dtype=np.float32)
-                uv_layer_data_index = 0
-                for face in psk_faces:
-                    for wedge_index in reversed(face.wedge_indices):
-                        u, v = extra_uvs[wedge_index]
-                        uv_layer_data[uv_layer_data_index] = u, 1.0 - v
-                        uv_layer_data_index += 1
+                uv_layer_data = np.frombuffer(b''.join(extra_uvs), dtype=np.float32).reshape(-1, 2)
+                uv_layer_data = uv_layer_data[corner_wedge_indices]
+                uv_layer_data[:, 1] = 1.0 - uv_layer_data[:, 1]
                 uv_layer = mesh_data.uv_layers.new(name=f'EXTRAUV{extra_uv_index}')
                 uv_layer.uv.foreach_set('vector', uv_layer_data.ravel())
 
         # Vertex Colors
         if psk.has_vertex_colors and options.should_import_vertex_colors:
-            psk_vertex_colors = np.zeros((len(psk.vertex_colors), 4))
-            for vertex_color_index in range(len(psk.vertex_colors)):
-                psk_vertex_colors[vertex_color_index] = tuple(psk.vertex_colors[vertex_color_index])
-            psk_vertex_colors /= 255.0
+            psk_vertex_colors = np.frombuffer(b''.join(psk.vertex_colors), dtype=np.uint8).reshape(-1, 4) / 255.0
 
             # Convert vertex colors to sRGB if necessary.
             if options.vertex_color_space == 'SRGBA':
-                psk_vertex_colors[:, :3] = np.vectorize(rgb_to_srgb)(psk_vertex_colors[:, :3])
+                rgb = psk_vertex_colors[:, :3]
+                psk_vertex_colors[:, :3] = np.where(
+                    rgb > 0.0031308, 1.055 * np.power(rgb, 1.0 / 2.4) - 0.055, 12.92 * rgb
+                )
 
             # Map the PSK vertex colors to the face corners.
-            face_count = len(psk_faces)
-            face_corner_colors = np.full((face_count * 3, 4), 1.0)
-            face_corner_color_index = 0
-            for face in psk_faces:
-                for wedge_index in reversed(face.wedge_indices):
-                    face_corner_colors[face_corner_color_index] = psk_vertex_colors[wedge_index]
-                    face_corner_color_index += 1
+            face_corner_colors = psk_vertex_colors[corner_wedge_indices]
 
             # Create the vertex color attribute.
             face_corner_color_attribute = mesh_data.attributes.new(
@@ -286,10 +276,8 @@ def import_psk(psk: Psk, context: Context, name: str, options: PskImportOptions)
         # Vertex Normals
         if psk.has_vertex_normals and options.should_import_vertex_normals:
             mesh_data.polygons.foreach_set('use_smooth', [True] * len(mesh_data.polygons))
-            normals = []
-            for vertex_normal in psk.vertex_normals:
-                normals.append(tuple(vertex_normal))
-            mesh_data.normals_split_custom_set_from_vertices(normals)
+            normals = np.frombuffer(b''.join(psk.vertex_normals), dtype=np.float32).reshape(-1, 3)
+            mesh_data.normals_split_custom_set_from_vertices(normals.tolist())
         else:
             mesh_data.shade_smooth()
 
@@ -297,14 +285,18 @@ def import_psk(psk: Psk, context: Context, name: str, options: PskImportOptions)
         bm.free()
 
         # Weights
-        # Get a list of all bones that have weights associated with them.
-        vertex_group_bone_indices = set(map(lambda weight: weight.bone_index, psk.weights))
+        weights = np.frombuffer(
+            b''.join(psk.weights), dtype=[('weight', '<f4'), ('point_index', '<i4'), ('bone_index', '<i4')]
+        )
         vertex_groups: list[VertexGroup | None] = [None] * len(psk.bones)
-        for bone_index in vertex_group_bone_indices:
+        for bone_index in np.unique(weights['bone_index']).tolist():
             vertex_groups[bone_index] = mesh_object.vertex_groups.new(name=bone_names[bone_index])
 
-        for weight in psk.weights:
-            vertex_groups[weight.bone_index].add((weight.point_index,), weight.weight, 'ADD')
+        # Add the weights in runs that share a bone and a weight, since adding them one at a time is slow.
+        weights = weights[np.lexsort((weights['weight'], weights['bone_index']))]
+        run_starts = np.flatnonzero((np.diff(weights['bone_index']) != 0) | (np.diff(weights['weight']) != 0)) + 1
+        for run in np.split(weights, run_starts) if len(weights) > 0 else []:
+            vertex_groups[run['bone_index'][0]].add(run['point_index'].tolist(), float(run['weight'][0]), 'ADD')
 
         # Morphs (Shape Keys)
         if options.should_import_shape_keys:
