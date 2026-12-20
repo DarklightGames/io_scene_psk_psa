@@ -335,3 +335,16 @@ def test_psk_import_without_shape_keys():
 
 def test_psk_import_with_invalid_faces():
     assert bpy.ops.psk.import_file(filepath=BAT_FILEPATH, components='MESH') == {'FINISHED'}
+
+
+def test_psk_import_reports_invalid_faces():
+    from psk_psa_py.psk.reader import read_psk_from_file
+
+    from io_scene_psk_psa.psk.importer import PskImportOptions, import_psk
+
+    psk = read_psk_from_file(BAT_FILEPATH)
+    result = import_psk(psk, bpy.context, 'Bat', PskImportOptions())
+
+    assert result.mesh_object is not None
+    assert len(typing_cast(Mesh, result.mesh_object.data).polygons) == len(psk.faces) - 6
+    assert 'Discarded 6 invalid face(s).' in result.warnings

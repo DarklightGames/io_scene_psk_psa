@@ -221,6 +221,7 @@ def import_psk(psk: Psk, context: Context, name: str, options: PskImportOptions)
                 # 1. Two or more of the face's points are the same. (i.e, point indices of [0, 0, 1])
                 # 2. The face is a duplicate of another face. (i.e., point indices of [0, 1, 2] and [0, 1, 2])
                 # TODO: if we can pre-prune this list, that would be much cheaper.
+                invalid_face_count += 1
                 continue
 
             bm_face.material_index = face.material_index
