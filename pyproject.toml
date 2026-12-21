@@ -10,7 +10,7 @@ requires-python = ">=3.11,<3.14"
 # Keep the psk-psa-py pin in sync with the wheel in `blender_manifest.toml`.
 dependencies = [
     "numpy",
-    "psk-psa-py==0.0.4",
+    "psk-psa-py==0.0.5",
 ]
 
 [project.scripts]

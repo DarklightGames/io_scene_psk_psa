@@ -14,7 +14,7 @@ license = [
   "SPDX:GPL-3.0-or-later",
 ]
 wheels = [
-  './wheels/psk_psa_py-0.0.4-py3-none-any.whl'
+  './wheels/psk_psa_py-0.0.5-py3-none-any.whl'
 ]
 
 [build]
