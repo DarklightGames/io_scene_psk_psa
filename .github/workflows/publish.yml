@@ -1,0 +1,40 @@
+name: publish
+
+on:
+  release:
+    types: [published]
+
+env:
+  ADDON_NAME: io_scene_psk_psa
+  # Shared libraries required by the `bpy` module.
+  BPY_SYSTEM_DEPENDENCIES: libxxf86vm-dev libxfixes3 libxi-dev libxkbcommon-x11-0 libgl1 libglx-mesa0 libxrender1 libsm6
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install bpy dependencies
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y $BPY_SYSTEM_DEPENDENCIES
+      - name: Install uv
+        uses: astral-sh/setup-uv@v6
+      - name: Build extension
+        run: |
+          mkdir -p dist
+          uv run --locked tools/blender_extension.py build --source-dir ./${{ env.ADDON_NAME }} --output-filepath dist/${{ env.ADDON_NAME }}.zip
+      - name: Upload to Blender Extensions
+        env:
+          TOKEN: ${{ secrets.BLENDER_EXTENSIONS_TOKEN }}
+          NOTES: ${{ github.event.release.body }}
+        run: |
+          args=(-F "version_file=@dist/${ADDON_NAME}.zip")
+          # The API requires release notes to be 1 to 1024 characters long.
+          if [ -n "$NOTES" ]; then
+            args+=(--form-string "release_notes=${NOTES:0:1024}")
+          fi
+          curl --fail-with-body -sS -X POST \
+            -H "Authorization: Bearer ${TOKEN}" \
+            "${args[@]}" \
+            "https://extensions.blender.org/api/v1/extensions/${ADDON_NAME}/versions/upload/"
