@@ -28,6 +28,7 @@ from ...shared.helpers import (
     get_nla_strips_in_frame_range,
     get_psk_input_objects_for_collection,
     populate_bone_collection_list,
+    refresh_bone_collection_list,
 )
 from ...shared.operators import PSK_OT_bone_collection_list_populate, PSK_OT_bone_collection_list_select_all
 from ...shared.types import PSX_PG_action_export
@@ -321,6 +322,11 @@ class PSA_OT_export_collection(Operator, ExportHelper, PsaExportMixin):
             self.report({'ERROR_INVALID_CONTEXT'}, str(e))
             return {'CANCELLED'}
 
+        refresh_bone_collection_list(
+            self.bone_collection_list,
+            import_objects.armature_objects,
+            primary_key='DATA' if self.sequence_source == 'ACTIVE_ACTION' else 'OBJECT',
+        )
         options = create_psa_export_options(context, import_objects.armature_objects, self)
 
         if len(options.sequences) == 0:
@@ -765,6 +771,11 @@ class PSA_OT_export(Operator, ExportHelper):
 
     def execute(self, context):
         pg = typing_cast(PSA_PG_export, context.scene.psa_export)
+        refresh_bone_collection_list(
+            pg.bone_collection_list,
+            self.armature_objects,
+            primary_key='DATA' if pg.sequence_source == 'ACTIVE_ACTION' else 'OBJECT',
+        )
         options = create_psa_export_options(context, self.armature_objects, pg)
 
         if len(options.sequences) == 0:
