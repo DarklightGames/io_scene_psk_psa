@@ -412,7 +412,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "numpy" },
-    { name = "psk-psa-py", specifier = "==0.0.4" },
+    { name = "psk-psa-py", specifier = "==0.0.5" },
 ]
 
 [package.metadata.requires-dev]
@@ -638,11 +638,11 @@ wheels = [
 
 [[package]]
 name = "psk-psa-py"
-version = "0.0.4"
+version = "0.0.5"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/e3/de/9e4cb4390b04795c4cc95cc38308d79470cb4266aea8bde60bd1616b4968/psk_psa_py-0.0.4.tar.gz", hash = "sha256:bd2172e2641f7e9df1f87c2d9c0142d5ad027e58d78dae67d6b9a897c06af919", size = 2699804, upload-time = "2026-02-17T01:16:02.743Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/be/69/7633fa1c61d5ca74b31772b9e34d719a0504e9dbe2f23560b2521e159db7/psk_psa_py-0.0.5.tar.gz", hash = "sha256:086453fa8f70ee8f4c7950a96f5b7b52a598ab98df6347b91504bc727780299a", size = 2719473, upload-time = "2026-12-21T01:39:04.368Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/84/b4/e7f8f798275832ef853d8b23e1ac3b8e352ae1248ca3ac98b325cb16d9f5/psk_psa_py-0.0.4-py3-none-any.whl", hash = "sha256:9baded60c278e83951bb8f0ffc601981e9e447975220ba5baecc85f0a09f98fa", size = 15919, upload-time = "2026-02-17T01:16:01.036Z" },
+    { url = "https://files.pythonhosted.org/packages/cf/79/fd36fa3c29d455053b02005694376a07cbb91016db486c2132b20519a5c5/psk_psa_py-0.0.5-py3-none-any.whl", hash = "sha256:f4924435010537f1f66cc93e16a77f96878a6c757949ae4b7f69615add188df5", size = 15896, upload-time = "2026-12-21T01:39:03.268Z" },
 ]
 
 [[package]]
